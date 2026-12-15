@@ -1,71 +1,83 @@
 # Mail Trigger for Orca
 
-Turn matching IMAP emails into isolated Orca workspaces and coding-agent tasks — works with **any IMAP mailbox**, zero npm dependencies, and native Orca UI.
+**English** | [简体中文](docs/README.zh-CN.md) | [繁體中文](docs/README.zh-TW.md) | [日本語](docs/README.ja.md) | [한국어](docs/README.ko.md) | [Deutsch](docs/README.de.md) | [Français](docs/README.fr.md) | [Español](docs/README.es.md)
 
-将任意 IMAP 邮箱收到的匹配邮件，自动去重并路由到指定的 Orca 项目工作区与 Coding Agent —— **零外部依赖、跨平台开箱即用、内置系统钥匙串凭证隔离**。
+![Mail Trigger](assets/cover.png)
 
----
-
-## Features / 核心特性
-
-- **Zero-friction email setup & DNS auto-discovery / 极简邮箱接入与自动探测**：只需输入邮箱地址与授权码——个人邮箱即时匹配，企业自定义域名自动通过 RFC 6186 SRV 与 DNS MX 记录识别阿里企业邮、腾讯企业邮、飞书邮箱、网易企业邮、Google Workspace、Microsoft 365 等，并支持一键「验证并保存启用」。
-- **8 UI languages + Auto host detection / 8 种界面语言与自动跟随**：支持 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Español**，默认跟随 Orca 界面语言并在面板右上角及「邮箱与设置」中随时切换，连同 Dry-Run 匹配诊断与 IMAP 报错提示全面本地化。
-- **Works with any IMAP provider / 兼容任意 IMAP 邮箱**：内置 Gmail、Outlook / Microsoft 365、iCloud、QQ 邮箱、网易 163 / 126、阿里企业邮 / 阿里云邮箱、腾讯企业邮、飞书企业邮、网易企业邮、Fastmail、Zoho、Yahoo 及自定义 IMAP。
-- **RFC 3501 + IDLE + RFC 2971 ID**：内置纯 TypeScript IMAP 客户端，优先通过 `IDLE` 实时推送（支持断线指数退避与轮询降级），登录自动发送 `ID` 解决 163/126/QQ `Unsafe Login`，全程使用只读 `EXAMINE` 与 `BODY.PEEK[]`（不改写邮件已读状态）。
-- **Full CJK & MIME decoding / 完整中文编码与附件支持**：原生解析 RFC 2047、RFC 2231、`UTF-8`、`GB18030 / GBK / GB2312`、`Big5`、`base64`、`quoted-printable` 及 HTML 回退正文，自动将安全净化的附件落盘到临时目录并注入提示词。
-- **Multi-project routing rules / 多项目路由规则**：按顺序匹配规则，可为不同 Orca 仓库绑定不同发件人白名单、主题/正文关键词、去重正则、基准分支、Agent 与自定义 Prompt 模板；支持面板内 **Dry-Run 试算**。
-- **Deduplication & Concurrency guard / 去重与并发控制**：首次开启自动跳过历史存量邮件；结合正则捕获组（如 `ISSUE-(\d+)`）、`Message-ID` 与工作区查重，结合最大并发限制保护本机资源。
-- **Security by default / 默认安全防御**：
-  - 密码仅存入系统钥匙串（`secrets:own`），绝不写入明文 `orca.storage`；
-  - 每条规则强制要求配置**发件人白名单**（完整邮箱或 `@domain`）；
-  - 外部邮件正文在注入 Agent 提示词时隔离在 `<untrusted_email_data>` 围栏内；
-  - 新规则默认采用 `plan-first`（先调研并输出方案，等待确认后再改动代码）。
+Turn matching IMAP emails into deduplicated, isolated Orca workspaces and coding-agent tasks — works with **any IMAP mailbox**, zero npm dependencies, native Orca UI, and OS keyring secret isolation (`secrets:own`).
 
 ---
 
-## Mailbox App Password Setup / 常见邮箱授权码说明
+## Features
 
-| Provider / 邮箱 | Host | Port | Security | Notes / 获取授权码方式 |
+- **Zero-friction email setup & DNS auto-discovery**: Just enter your email address and app password — consumer mailboxes are recognized synchronously, while custom corporate domains are automatically resolved via `RFC 6186 SRV` and `DNS MX` records (Alibaba Enterprise Mail, Tencent Enterprise Mail, Feishu / Lark Mail, NetEase Enterprise Mail, Google Workspace, Microsoft 365, and more) with one-click **Verify, Save & Enable**.
+- **8 UI languages + Auto host detection**: Supports **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Español**, automatically following your Orca host language with quick switching from the top bar or Mailbox Settings, plus localized rule Dry-Run reasons and IMAP error diagnostics.
+- **Works with any IMAP provider**: Built-in presets for Gmail, Outlook / Microsoft 365, iCloud Mail, QQ Mail, NetEase 163 / 126, Alibaba Enterprise Mail / Aliyun Mail, Tencent Enterprise Mail, Feishu / Lark Mail, NetEase Enterprise Mail, Fastmail, Zoho, Yahoo, and Custom IMAP.
+- **RFC 3501 + IDLE + RFC 2971 ID**: Pure TypeScript IMAP client preferring real-time `IDLE` push with exponential backoff and polling fallback, automatic RFC 2971 `ID` handshake to avoid `Unsafe Login` errors on 163/126/QQ, and strictly read-only `EXAMINE` + `BODY.PEEK[]` without altering unread flags.
+- **Full CJK & MIME decoding + attachments**: Natively parses `RFC 2047`, `RFC 2231`, `UTF-8`, `GB18030 / GBK / GB2312`, `Big5`, `base64`, `quoted-printable`, and HTML fallback bodies, saving sanitized attachments to temporary disk paths and referencing them in prompts.
+- **Multi-project routing rules**: First matching enabled rule wins. Bind each Orca repository to its own sender allowlist, subject/body keywords, dedup regex, base branch, coding agent, and custom prompt template, with an in-panel **Dry-Run** tester.
+- **Deduplication & concurrency guard**: Skips historical backlog emails when first enabled, deduplicates via regex capture groups (such as `ISSUE-(\d+)`), `Message-ID`, and existing workspaces, and enforces max concurrency limits.
+- **Security by default**:
+  - Passwords are stored exclusively in your OS keyring (`secrets:own`), never in plaintext `orca.storage`.
+  - Every rule requires an explicit **sender allowlist** (exact email address or `@domain`).
+  - Untrusted external email content is wrapped inside `<untrusted_email_data>` fences before reaching coding agents.
+  - New rules default to `plan-first` (investigate and propose a plan before making edits).
+
+---
+
+## 3-Step Quick Start
+
+1. **Install the plugin** via Orca CLI: `orca plugin install dengsixue-stack/mail-trigger`
+2. **Connect your mailbox**: Open the **Mail Trigger** panel, enter your email address and app password / authorization code, then click **Verify, Save & Enable**.
+3. **Create a routing rule**: Go to the **Rules** tab, bind a target Orca project and sender allowlist, verify behavior with the built-in **Dry-Run** tester, and start listening.
+
+---
+
+## Mailbox App Password Setup
+
+| Provider | Host | Port | Security | App Password Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **Gmail** | `imap.gmail.com` | `993` | SSL/TLS | 开启两步验证后在 Google 账号创建应用专用密码（App Password） |
-| **Outlook / 365** | `outlook.office365.com` | `993` | SSL/TLS | 开启 IMAP 访问；若开启 MFA 请生成应用密码（组织若禁用基本认证需管理员放行） |
-| **iCloud Mail** | `imap.mail.me.com` | `993` | SSL/TLS | 在 Apple ID 安全设置生成「App 专用密码」 |
-| **QQ 邮箱** | `imap.qq.com` | `993` | SSL/TLS | 「设置 → 账户」开启 IMAP/SMTP 服务，使用 16 位授权码（插件自动发 RFC 2971 ID） |
-| **网易 163 / 126** | `imap.163.com` / `imap.126.com` | `993` | SSL/TLS | 开启 IMAP/SMTP 使用客户端授权码（已自动处理 `ID` 握手防 `Unsafe Login`） |
-| **阿里企业邮箱** | `imap.qiye.aliyun.com` | `993` | SSL/TLS | 「账户与安全 → 三方客户端安全密码」开启并生成专用密码（输入企业邮箱自动 MX 识别） |
-| **腾讯企业邮** | `imap.exmail.qq.com` | `993` | SSL/TLS | 安全设置生成客户端专用密码 |
-| **飞书企业邮** | `imap.feishu.cn` | `993` | SSL/TLS | 飞书邮箱设置启用三方客户端登录并生成专用密码 |
-| **网易企业邮** | `imap.qiye.163.com` | `993` | SSL/TLS | 客户端设置开启 IMAP 并使用授权密码 |
-| **Custom IMAP** | 自建/企业域名 | `993` / `143` | TLS / STARTTLS | 探测未覆盖时自动展开高级连接参数填写任何标准 RFC 3501 服务器 |
+| **Gmail** | `imap.gmail.com` | `993` | SSL/TLS | Enable 2-Step Verification and generate an App Password in your Google Account security settings |
+| **Outlook / 365** | `outlook.office365.com` | `993` | SSL/TLS | Enable IMAP access; use an App Password if MFA is enabled (org policies must allow IMAP client access) |
+| **iCloud Mail** | `imap.mail.me.com` | `993` | SSL/TLS | Generate an App-Specific Password in Apple ID Account Security |
+| **QQ Mail** | `imap.qq.com` | `993` | SSL/TLS | Enable IMAP/SMTP under Settings → Account and use the 16-char authorization code (`RFC 2971 ID` sent automatically) |
+| **NetEase 163 / 126** | `imap.163.com` / `imap.126.com` | `993` | SSL/TLS | Enable IMAP/SMTP and use your client authorization code (auto `ID` handshake prevents `Unsafe Login`) |
+| **Alibaba Enterprise Mail** | `imap.qiye.aliyun.com` | `993` | SSL/TLS | Enable Third-Party Client Security Password under Account & Security (auto-detected via DNS `MX`) |
+| **Tencent Enterprise Mail** | `imap.exmail.qq.com` | `993` | SSL/TLS | Generate a client-specific password in your mailbox security settings |
+| **Feishu / Lark Mail** | `imap.feishu.cn` | `993` | SSL/TLS | Enable third-party client login in Feishu Mail settings and generate a dedicated password |
+| **NetEase Enterprise Mail** | `imap.qiye.163.com` | `993` | SSL/TLS | Enable IMAP in client settings and authenticate with your generated client password |
+| **Custom IMAP** | Any domain | `993` / `143` | TLS / STARTTLS | Expand advanced connection settings to configure any standard RFC 3501 IMAP server |
 
 ---
 
-## Installation / 安装与开发
+## Installation & Development
 
-### From GitHub (Orca CLI)
+### Install from GitHub (Orca CLI)
 
 ```bash
 orca plugin install dengsixue-stack/mail-trigger
 ```
 
-### Local Development / 本地校验与调试
+### Local Development & Verification
 
 ```bash
-# 1. Validate manifest and assets / 校验插件清单与资源限制
+# 1. Validate manifest and assets
 orca plugin validate . --json
 
-# 2. Run unit, IMAP mock server, worker & UI panel tests / 运行全部自动化测试
+# 2. Run unit, IMAP mock server, worker & UI panel tests
 orca plugin test .
 
-# 3. Render declarative UI scenarios / 验证多状态面板渲染
+# 3. Render declarative UI scenarios
 orca plugin check . --json
 
-# 4. Inspect package footprint and requested capabilities / 检查文件数与权限清单
+# 4. Inspect package footprint and requested capabilities
 orca plugin inspect . --json
 
-# 5. Review approval prompt and load locally / 预览权限并加载测试
+# 5. Review approval prompt and load locally
 orca plugin dev load .
 ```
+
+---
 
 ## License
 
