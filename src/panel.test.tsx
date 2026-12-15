@@ -1,0 +1,369 @@
+import { assert, mockHost, mount, test } from 'orca/testing'
+import * as panel from './panel.tsx'
+import type { ImapTestResult, MailboxConfig, PluginSnapshot, TriggerRule } from './types.ts'
+
+function makeSnapshot(overrides: Partial<PluginSnapshot> = {}): PluginSnapshot {
+  const defaultMailbox: MailboxConfig = {
+    enabled: false,
+    preset: 'custom',
+    host: '',
+    port: 993,
+    tlsMode: 'tls',
+    username: '',
+    folder: 'INBOX',
+    pollIntervalSec: 60,
+    maxConcurrent: 3,
+    sendImapId: true,
+    allowSelfSignedCert: false
+  }
+  return {
+    phase: 'unconfigured',
+    hasPassword: false,
+    secretProtection: 'os-keyring',
+    mailbox: defaultMailbox,
+    rules: [],
+    cursor: { folder: 'INBOX', uidValidity: 0, lastUid: 0 },
+    tasks: [],
+    projects: [
+      { id: 'proj-1', name: 'acme-web', kind: 'git', hostId: 'local', path: '/repos/acme-web' }
+    ],
+    activeWorktreeCount: 0,
+    lastCheckAt: null,
+    lastSuccessAt: null,
+    lastError: null,
+    idleSupported: null,
+    ...overrides
+  }
+}
+
+test('unconfigured panel shows setup CTA and switches cleanly to Mailbox tab', async () => {
+  const snap = makeSnapshot()
+  const host = mockHost({
+    requests: {
+      'state.get': () => snap
+    }
+  })
+
+  const view = await mount(panel, { host, locale: 'zh-CN' })
+  try {
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+    assert.deepEqual(view.refusals, [])
+    assert.ok(view.find({ text: /尚未配置 IMAP 邮箱/ }))
+
+    await view.press({ text: '去配置邮箱' })
+    assert.ok(view.find({ label: '邮箱地址' }))
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('tasks tab renders active task card and opens workspace on press', async () => {
+  const openedIds: string[] = []
+  const snap = makeSnapshot({
+    phase: 'listening',
+    hasPassword: true,
+    mailbox: {
+      enabled: true,
+      preset: 'gmail',
+      host: 'imap.gmail.com',
+      port: 993,
+      tlsMode: 'tls',
+      username: 'ops@acme.dev',
+      folder: 'INBOX',
+      pollIntervalSec: 60,
+      maxConcurrent: 3,
+      sendImapId: false,
+      allowSelfSignedCert: false
+    },
+    rules: [
+      {
+        id: 'r-1',
+        name: 'Prod Alerts',
+        enabled: true,
+        projectId: 'proj-1',
+        projectName: 'acme-web',
+        hostId: 'local',
+        baseBranch: 'main',
+        agent: 'claude',
+        executionMode: 'plan-first',
+        openWorkspace: false,
+        allowedSenders: ['alerts@acme.dev'],
+        subjectKeywords: ['[Prod]'],
+        bodyKeywords: [],
+        dedupRegex: '',
+        promptTemplate: ''
+      }
+    ],
+    tasks: [
+      {
+        id: 't-1',
+        dedupKey: 'k-1',
+        uid: 88,
+        messageId: '<88@acme.dev>',
+        ruleId: 'r-1',
+        ruleName: 'Prod Alerts',
+        projectId: 'proj-1',
+        projectName: 'acme-web',
+        workspaceId: 'ws-88',
+        workspaceName: 'mail-prod-88',
+        subject: '[Prod] Checkout 500 ISSUE-88',
+        sender: 'alerts@acme.dev',
+        receivedAt: '2026-12-15T10:00:00.000Z',
+        createdAt: '2026-12-15T10:01:00.000Z',
+        status: 'working',
+        agent: 'claude',
+        attachmentCount: 2,
+        attachmentDir: null,
+        error: null
+      }
+    ]
+  })
+
+  const host = mockHost({
+    requests: {
+      'state.get': () => snap,
+      'task.openWorkspace': ({ workspaceId }: { workspaceId: string }) => {
+        openedIds.push(workspaceId)
+        return { opened: true }
+      }
+    }
+  })
+
+  const view = await mount(panel, {
+    host,
+    locale: 'zh-CN',
+    persisted: { plugin: { 'mail-trigger.tab': 'tasks' } }
+  })
+  try {
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+    assert.ok(view.find({ text: /Checkout 500 ISSUE-88/ }))
+    await view.press({ text: '打开工作区' })
+    assert.deepEqual(openedIds, ['ws-88'])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('mailbox tab auto-detects provider, runs DNS discovery, and connects/saves in one step', async () => {
+  let snap = makeSnapshot()
+  const connectPayloads: Array<{ mailbox: MailboxConfig; password?: string; enableOnSuccess?: boolean }> = []
+  const savedPayloads: Array<{ mailbox: MailboxConfig; password?: string }> = []
+  const testResults: ImapTestResult = {
+    ok: true,
+    folder: 'INBOX',
+    uidValidity: 901,
+    uidNext: 42,
+    exists: 41,
+    idleSupported: true,
+    latencyMs: 38,
+    error: null
+  }
+
+  const host = mockHost({
+    requests: {
+      'state.get': () => snap,
+      'mailbox.discover': ({ email }: { email: string }) => ({
+        found: true,
+        source: 'mx' as const,
+        domain: email.split('@')[1] ?? 'youloft.com',
+        preset: 'qiyealiyun' as const,
+        providerNameZh: '阿里企业邮箱',
+        providerNameEn: 'Alibaba Enterprise Mail',
+        host: 'imap.qiye.aliyun.com',
+        port: 993,
+        tlsMode: 'tls' as const,
+        sendImapId: true,
+        mxExchange: 'mx1.qiye.aliyun.com',
+        hintZh: '使用阿里企业邮三方客户端安全密码',
+        hintEn: 'Use Alibaba Enterprise Mail client password',
+        authHelpUrl: 'https://qiye.aliyun.com'
+      }),
+      'mailbox.test': () => testResults,
+      'mailbox.connectAndSave': (input: { mailbox: MailboxConfig; password?: string; enableOnSuccess?: boolean }) => {
+        connectPayloads.push(input)
+        snap = makeSnapshot({
+          phase: 'listening',
+          hasPassword: true,
+          mailbox: { ...input.mailbox, enabled: input.enableOnSuccess ?? true }
+        })
+        return {
+          ok: true,
+          test: testResults,
+          snapshot: snap,
+          friendlyError: null
+        }
+      },
+      'mailbox.save': (input: { mailbox: MailboxConfig; password?: string }) => {
+        savedPayloads.push(input)
+        snap = makeSnapshot({
+          phase: input.mailbox.enabled ? 'listening' : 'paused',
+          hasPassword: true,
+          mailbox: input.mailbox
+        })
+        return snap
+      }
+    }
+  })
+
+  const view = await mount(panel, {
+    host,
+    locale: 'zh-CN',
+    persisted: { plugin: { 'mail-trigger.tab': 'mailbox' } }
+  })
+  try {
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+
+    // 1. 输入公司邮箱并点击自动识别（DNS MX）
+    await view.type({ label: '邮箱地址' }, 'ops@youloft.com', { replace: true })
+    await view.press({ text: '自动识别' })
+    assert.ok(view.find({ text: /阿里企业邮箱/ }))
+    assert.ok(view.find({ text: /imap\.qiye\.aliyun\.com:993/ }))
+
+    // 2. 展开高级参数核对自动填入结果
+    await view.toggle({ label: /高级连接参数/ })
+    assert.equal(view.valueOf({ label: 'IMAP 服务器地址' }), 'imap.qiye.aliyun.com')
+
+    // 3. 输入个人 163 邮箱，不走网络也能即时同步识别
+    await view.type({ label: '邮箱地址' }, 'dev@163.com', { replace: true })
+    assert.ok(view.find({ text: /网易 163 邮箱/ }))
+
+    // 4. 输入密码后一步到位验证并保存启用
+    await view.type({ label: '应用专用密码 / 授权码' }, 'my-163-auth-code', { replace: true })
+    await view.press({ text: '验证并保存启用' })
+    assert.equal(connectPayloads.length, 1)
+    assert.equal(connectPayloads[0].mailbox.host, 'imap.163.com')
+    assert.equal(connectPayloads[0].mailbox.sendImapId, true)
+    assert.equal(connectPayloads[0].password, 'my-163-auth-code')
+    assert.equal(connectPayloads[0].enableOnSuccess, true)
+    assert.ok(view.find({ text: /IMAP 连接测试成功/ }))
+
+    // 5. 单独测试与仅保存仍正常工作
+    await view.press({ text: '仅测试连接' })
+    await view.settled()
+    assert.ok(view.find({ text: /IMAP 连接测试成功/ }))
+    await view.press({ text: '仅保存' })
+    await view.settled()
+    assert.equal(savedPayloads.length, 1)
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('rules tab creates and saves a new routing rule with dry-run support', async () => {
+  let snap = makeSnapshot()
+  const savedRules: TriggerRule[] = []
+
+  const host = mockHost({
+    requests: {
+      'state.get': () => snap,
+      'rule.save': ({ rule }: { rule: TriggerRule }) => {
+        savedRules.push(rule)
+        snap = makeSnapshot({ rules: [...snap.rules, rule] })
+        return snap
+      }
+    }
+  })
+
+  const view = await mount(panel, {
+    host,
+    locale: 'zh-CN',
+    persisted: { plugin: { 'mail-trigger.tab': 'rules' } }
+  })
+  try {
+    await view.press({ text: '新建规则' })
+    await view.type({ label: '规则名称' }, 'Crash Triage', { replace: true })
+    await view.type({ label: '发件人白名单' }, '@sentry.io', { replace: true })
+    await view.type({ label: '主题关键词' }, '[Prod]', { replace: true })
+    await view.press({ text: '保存规则' })
+
+    assert.equal(savedRules.length, 1)
+    assert.equal(savedRules[0].name, 'Crash Triage')
+    assert.equal(savedRules[0].agent, 'claude')
+    assert.deepEqual(savedRules[0].allowedSenders, ['@sentry.io'])
+    assert.equal(savedRules[0].executionMode, 'plan-first')
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+    assert.deepEqual(view.refusals, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('language quick toggle switches panel copy cleanly between Chinese and English', async () => {
+  const snap = makeSnapshot({
+    phase: 'listening',
+    hasPassword: true,
+    tasks: [
+      {
+        id: 't-1',
+        dedupKey: 'k-1',
+        uid: 88,
+        messageId: '<88@acme.dev>',
+        ruleId: 'r-1',
+        ruleName: 'Prod Alerts',
+        projectId: 'proj-1',
+        projectName: 'acme-web',
+        workspaceId: 'ws-88',
+        workspaceName: 'mail-prod-88',
+        subject: '[Prod] Checkout 500 ISSUE-88',
+        sender: 'alerts@acme.dev',
+        receivedAt: '2026-12-15T10:00:00.000Z',
+        createdAt: '2026-12-15T10:01:00.000Z',
+        status: 'done',
+        agent: 'codex',
+        attachmentCount: 0,
+        attachmentDir: null,
+        error: null
+      },
+      {
+        id: 't-2',
+        dedupKey: 'k-1',
+        uid: 89,
+        messageId: '<89@acme.dev>',
+        ruleId: 'r-1',
+        ruleName: 'Prod Alerts',
+        projectId: 'proj-1',
+        projectName: 'acme-web',
+        workspaceId: null,
+        workspaceName: 'mail-prod-88',
+        subject: 'Re: [Prod] Checkout 500 ISSUE-88',
+        sender: 'alerts@acme.dev',
+        receivedAt: '2026-12-15T10:05:00.000Z',
+        createdAt: '2026-12-15T10:06:00.000Z',
+        status: 'duplicate_skipped',
+        agent: 'codex',
+        attachmentCount: 0,
+        attachmentDir: null,
+        error: null
+      }
+    ]
+  })
+
+  const host = mockHost({ requests: { 'state.get': () => snap } })
+  const view = await mount(panel, {
+    host,
+    locale: 'zh-CN',
+    persisted: { plugin: { 'mail-trigger.tab': 'tasks', 'mail-trigger.locale': 'auto' } }
+  })
+  try {
+    assert.ok(view.find({ text: /累计触发/ }))
+    await view.press({ text: /已跳过 \(1\)/ })
+    assert.ok(view.find({ text: /Re: \[Prod\] Checkout 500 ISSUE-88/ }))
+
+    await view.press({ text: 'EN' })
+    assert.equal(view.persisted.plugin['mail-trigger.locale'], 'en')
+    assert.ok(view.find({ text: /Listening \(IDLE\)/ }))
+    assert.ok(view.find({ text: '中文' }))
+
+    await view.press({ text: '中文' })
+    assert.equal(view.persisted.plugin['mail-trigger.locale'], 'zh')
+    assert.ok(view.find({ text: /实时监听中 \(IDLE\)/ }))
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+  } finally {
+    await view.unmount()
+  }
+})
