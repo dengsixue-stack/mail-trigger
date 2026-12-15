@@ -26,6 +26,21 @@ Transformez automatiquement les e-mails `IMAP` correspondants en espaces de trav
 
 ---
 
+## Prompt d'installation et configuration par IA
+
+Copiez-collez ce prompt dans votre agent de code (**Orca Agent / Claude Code / Codex / Antigravity / Cursor**) pour installer et configurer **Mail Trigger** étape par étape :
+
+```text
+Aide-moi à installer et configurer le plugin Orca Mail Trigger (dengsixue-stack/mail-trigger) :
+
+1. Vérifier et installer : Exécute `orca plugin list --json`, puis si besoin `orca plugin install dengsixue-stack/mail-trigger --json`. Si `approval_required` est renvoyé, résume l'éditeur et les permissions demandées et demande ma confirmation avant de relancer avec `--approve <fingerprint>`.
+2. Inspecter projets et réseau : Liste mes dépôts avec `orca project list --json` et vérifie si un proxy local SOCKS5/HTTP est requis (ex. Gmail/Outlook).
+3. Ouvrir et guider : Lance `orca plugin open <pluginKey>`. Demande-moi mes adresses e-mail (multi-boîtes supporté), indique où générer le mot de passe d'application (sans jamais écrire de mot de passe en clair dans un fichier), rappelle le bouton « Détecter » pour le proxy si besoin, puis aide-moi à créer la première règle (liste blanche, projet cible, mode `plan-first`).
+4. Vérifier : Contrôle `orca plugin logs <pluginKey>` et `orca plugin list --json` une fois activé.
+```
+
+---
+
 ## Démarrage rapide en 3 étapes
 
 1. **Installer l'extension** : `orca plugin install dengsixue-stack/mail-trigger`

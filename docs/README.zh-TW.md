@@ -26,6 +26,21 @@
 
 ---
 
+## AI 一鍵安裝設定提示詞
+
+將下方提示詞貼給你的 AI 編程助手（**Orca Agent / Claude Code / Codex / Antigravity / Cursor**），即可自動引導完成安裝、代理檢查與規則設定：
+
+```text
+請幫我安裝並設定 Orca 的 Mail Trigger 郵件觸發外掛（dengsixue-stack/mail-trigger）：
+
+1. 檢查並安裝外掛：先執行 `orca plugin list --json` 檢查是否已安裝；未安裝時執行 `orca plugin install dengsixue-stack/mail-trigger --json`。若回傳 `approval_required`，請先向我說明外掛申請的權限與來源並經我同意後，再附帶 `--approve <fingerprint>` 完成安裝。
+2. 檢查專案與網路：執行 `orca project list --json` 查看我現有的 Orca 儲存庫，詢問我要接入哪些信箱（支援多信箱同時監聽），並判斷連線 Gmail / Outlook 是否需要本機 SOCKS5/HTTP 代理。
+3. 開啟面板並引導設定：執行 `orca plugin open <pluginKey>` 開啟右側 Mail Trigger 面板，依信箱類型指引我取得應用程式專用密碼 / 授權碼（僅填入面板鑰匙圈，勿寫入明文檔案）；如需代理請提醒我在「進階連線參數」點擊「偵測系統代理」；最後協助建立第一條規則的寄件人白名單、目標專案與 `plan-first` 安全策略。
+4. 確認運作狀態：完成連線啟用後，檢查 `orca plugin logs <pluginKey>` 與外掛執行狀態，確認無錯誤並正常進入監聽。
+```
+
+---
+
 ## 3 步驟快速開始
 
 1. **安裝外掛**：執行 `orca plugin install dengsixue-stack/mail-trigger`。

@@ -26,6 +26,21 @@
 
 ---
 
+## AI 一键安装配置提示词
+
+把下面这段话直接发给你的 AI 编程助手（**Orca Agent / Claude Code / Codex / Antigravity / Cursor**），即可引导完成安装、代理检测与规则配置：
+
+```text
+请帮我安装并配置 Orca 的 Mail Trigger 邮件触发插件（dengsixue-stack/mail-trigger）：
+
+1. 检查并安装插件：先执行 `orca plugin list --json` 检查是否已安装；未安装时运行 `orca plugin install dengsixue-stack/mail-trigger --json`。如果触发 `approval_required` 权限确认，请先向我列出插件申请的权限说明并等我同意后，再带 `--approve <fingerprint>` 完成安装。
+2. 检查项目与网络环境：运行 `orca project list --json` 查看我当前有哪些 Orca 仓库，并询问我要接入哪些邮箱（支持多邮箱同时监听），顺便帮我判断公司/海外邮箱（如 Gmail）是否需要本地代理。
+3. 打开面板并引导配置：执行 `orca plugin open <pluginKey>` 打开右侧 Mail Trigger 面板，按我的邮箱类型告诉我去哪里获取应用专用密码 / 授权码（提醒我密码只填进面板由系统钥匙串加密保存，不要写进文件）；如需代理，提醒我在「高级连接参数」点击「识别系统代理」；最后帮我设计第一条规则的发件人白名单、目标 Orca 项目和 `plan-first` 安全策略。
+4. 确认运行状态：我完成连接启用后，帮我检查 `orca plugin logs <pluginKey>` 与插件运行状态，确认无报错并正常进入监听。
+```
+
+---
+
 ## 3 步快速开始
 
 1. **安装插件**：在终端执行 `orca plugin install dengsixue-stack/mail-trigger`。

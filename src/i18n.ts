@@ -347,7 +347,18 @@ const zhCN = {
   proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 或 http://127.0.0.1:7897',
   detectProxyBtn: '识别系统代理',
   msgProxyDetected: '已自动填入系统代理：{url}',
-  msgNoSystemProxy: '未检测到系统代理或环境变量代理，可手动输入后测试。'
+  msgNoSystemProxy: '未检测到系统代理或环境变量代理，可手动输入后测试。',
+  switchEnableShort: '启用',
+  sectionMailboxesTitle: '监听邮箱',
+  sectionGeneralTitle: '通用设置',
+  proxyTagPrefix: '代理',
+  confirmDeleteBtn: '确认删除',
+  heroMetricsSummary: '并发 {running}/{max} · 规则 {enabled}/{total}',
+  aiSetupTitle: '让 AI 助手帮你配置',
+  aiSetupDesc: '复制下面提示词发给你的 AI 编程助手，让它检查项目与代理并一步步引导配置。',
+  aiSetupPromptLabel: 'AI 一键配置提示词',
+  aiSetupPrompt:
+    '我已经安装了 Orca 的 Mail Trigger 插件（dengsixue-stack/mail-trigger），请帮我完成配置：\n1. 运行 `orca plugin list --json` 和 `orca project list --json` 确认插件运行状态以及我有哪些 Orca 仓库；\n2. 询问我要接入哪些邮箱（支持多邮箱），按我的邮箱服务商告诉我去哪里获取应用专用密码 / 授权码（密码只让我填入面板钥匙串，不要写进文件）；\n3. 如需访问 Gmail / Outlook 等海外邮箱，帮我检查本机是否需要代理并提醒我在「高级连接参数」点击「识别系统代理」；\n4. 帮我设计第一条规则的发件人白名单、目标 Orca 项目与 `plan-first` 安全策略，并在我启用后用 `orca plugin logs` 确认正常监听。'
 } as const
 
 export type MessageKey = keyof typeof zhCN
@@ -606,7 +617,18 @@ const zhTW: MessageCatalog = {
   proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 或 http://127.0.0.1:7897',
   detectProxyBtn: '偵測系統代理',
   msgProxyDetected: '已自動填入系統代理：{url}',
-  msgNoSystemProxy: '未偵測到系統代理或環境變數代理，可手動輸入後測試。'
+  msgNoSystemProxy: '未偵測到系統代理或環境變數代理，可手動輸入後測試。',
+  switchEnableShort: '啟用',
+  sectionMailboxesTitle: '監聽信箱',
+  sectionGeneralTitle: '一般設定',
+  proxyTagPrefix: '代理',
+  confirmDeleteBtn: '確認刪除',
+  heroMetricsSummary: '併發 {running}/{max} · 規則 {enabled}/{total}',
+  aiSetupTitle: '讓 AI 助手幫你設定',
+  aiSetupDesc: '複製下方提示詞給你的 AI 編程助手，讓它檢查專案與代理並一步步引導設定。',
+  aiSetupPromptLabel: 'AI 一鍵設定提示詞',
+  aiSetupPrompt:
+    '我已經安裝了 Orca 的 Mail Trigger 外掛（dengsixue-stack/mail-trigger），請幫我完成設定：\n1. 執行 `orca plugin list --json` 與 `orca project list --json` 確認外掛狀態及我目前的 Orca 專案；\n2. 詢問我要接入哪些信箱（支援多信箱），依信箱服務商引導我取得應用程式專用密碼 / 授權碼（僅於面板鑰匙圈輸入，勿寫入明文檔案）；\n3. 如需連線 Gmail / Outlook，幫我確認本機代理並提醒我在「進階連線參數」點擊「偵測系統代理」；\n4. 幫我規劃第一條規則的寄件人白名單、目標專案與 `plan-first` 安全策略，啟用後檢查 `orca plugin logs` 確認正常監聽。'
 }
 
 const en: MessageCatalog = {
@@ -862,7 +884,18 @@ const en: MessageCatalog = {
   proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 or http://127.0.0.1:7897',
   detectProxyBtn: 'Detect Proxy',
   msgProxyDetected: 'Detected system proxy: {url}',
-  msgNoSystemProxy: 'No system or environment proxy detected.'
+  msgNoSystemProxy: 'No system or environment proxy detected.',
+  switchEnableShort: 'Active',
+  sectionMailboxesTitle: 'Mailboxes',
+  sectionGeneralTitle: 'General',
+  proxyTagPrefix: 'Proxy',
+  confirmDeleteBtn: 'Confirm',
+  heroMetricsSummary: 'Active {running}/{max} · Rules {enabled}/{total}',
+  aiSetupTitle: 'Let Your AI Agent Set It Up',
+  aiSetupDesc: 'Copy this prompt to your AI coding agent to inspect your Orca projects, check proxy needs, and guide setup.',
+  aiSetupPromptLabel: 'AI Setup Prompt',
+  aiSetupPrompt:
+    'I have installed the Mail Trigger plugin for Orca (dengsixue-stack/mail-trigger). Please help me configure it:\n1. Run `orca plugin list --json` and `orca project list --json` to inspect the plugin status and my available Orca repositories.\n2. Ask which email account(s) I want to connect (multi-mailbox supported) and show me where to generate an App Password / authorization code (never ask me to save passwords into plaintext files).\n3. If I use Gmail or Outlook behind a proxy, check my local proxy setup and remind me to click Detect Proxy under Advanced Connection Settings.\n4. Help me design my first routing rule (sender allowlist, target Orca project, and `plan-first` mode), then verify `orca plugin logs` shows clean listening.'
 }
 
 const ja: MessageCatalog = {
@@ -1118,7 +1151,18 @@ const ja: MessageCatalog = {
   proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 または http://127.0.0.1:7897',
   detectProxyBtn: 'システム検出',
   msgProxyDetected: 'システムプロキシを自動設定しました：{url}',
-  msgNoSystemProxy: 'システムまたは環境変数のプロキシが見つかりませんでした。'
+  msgNoSystemProxy: 'システムまたは環境変数のプロキシが見つかりませんでした。',
+  switchEnableShort: '有効',
+  sectionMailboxesTitle: 'メールボックス',
+  sectionGeneralTitle: '一般設定',
+  proxyTagPrefix: 'プロキシ',
+  confirmDeleteBtn: '削除確定',
+  heroMetricsSummary: '実行 {running}/{max} · ルール {enabled}/{total}',
+  aiSetupTitle: 'AI エージェントに設定を任せる',
+  aiSetupDesc: '下のプロンプトを AI コーディングエージェントにコピーすると、プロジェクトやプロキシを確認して設定を案内します。',
+  aiSetupPromptLabel: 'AI 設定プロンプト',
+  aiSetupPrompt:
+    'Orca の Mail Trigger プラグイン（dengsixue-stack/mail-trigger）をインストールしました。設定を手伝ってください：\n1. `orca plugin list --json` と `orca project list --json` を実行し、プラグイン状態と Orca プロジェクトを確認してください。\n2. 接続したいメールアドレス（複数可）を尋ね、アプリパスワード／認証コードの取得方法を案内してください（パスワードを平文ファイルに保存しないでください）。\n3. Gmail や Outlook 等でプロキシが必要な場合、ローカルプロキシを確認し詳細設定の「システム検出」を案内してください。\n4. 最初のルール（送信者許可リスト、対象プロジェクト、`plan-first` モード）を設計し、有効化後に `orca plugin logs` で正常稼働を確認してください。'
 }
 
 const ko: MessageCatalog = {
@@ -1374,7 +1418,18 @@ const ko: MessageCatalog = {
   proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 또는 http://127.0.0.1:7897',
   detectProxyBtn: '시스템 감지',
   msgProxyDetected: '시스템 프록시를 자동 입력했습니다: {url}',
-  msgNoSystemProxy: '시스템 또는 환경 변수 프록시가 감지되지 않았습니다.'
+  msgNoSystemProxy: '시스템 또는 환경 변수 프록시가 감지되지 않았습니다.',
+  switchEnableShort: '활성',
+  sectionMailboxesTitle: '메일함',
+  sectionGeneralTitle: '일반 설정',
+  proxyTagPrefix: '프록시',
+  confirmDeleteBtn: '삭제 확인',
+  heroMetricsSummary: '실행 {running}/{max} · 규칙 {enabled}/{total}',
+  aiSetupTitle: 'AI 에이전트로 설정하기',
+  aiSetupDesc: '아래 프롬프트를 AI 코딩 에이전트에 복사하면 프로젝트와 프록시를 확인해 설정을 안내합니다.',
+  aiSetupPromptLabel: 'AI 설정 프롬프트',
+  aiSetupPrompt:
+    'Orca용 Mail Trigger 플러그인(dengsixue-stack/mail-trigger)을 설치했습니다. 설정을 도와주세요:\n1. `orca plugin list --json`과 `orca project list --json`을 실행해 플러그인 상태와 사용 가능한 Orca 저장소를 확인해 주세요.\n2. 연결할 이메일 계정(다중 메일함 지원)을 묻고 앱 비밀번호/인증 코드 발급 방법을 안내해 주세요(비밀번호를 평문 파일에 저장하지 마세요).\n3. Gmail/Outlook 등에 프록시가 필요하면 로컬 프록시 설정을 확인하고 고급 연결 설정의 시스템 감지를 안내해 주세요.\n4. 첫 번째 라우팅 규칙(발신자 허용 목록, 대상 프로젝트, `plan-first` 전략)을 설계하고 활성화 후 `orca plugin logs`를 확인해 주세요.'
 }
 
 const de: MessageCatalog = {
@@ -1624,7 +1679,18 @@ const de: MessageCatalog = {
   proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 oder http://127.0.0.1:7897',
   detectProxyBtn: 'Erkennen',
   msgProxyDetected: 'System-Proxy erkannt: {url}',
-  msgNoSystemProxy: 'Kein System- oder Umgebungs-Proxy gefunden.'
+  msgNoSystemProxy: 'Kein System- oder Umgebungs-Proxy gefunden.',
+  switchEnableShort: 'Aktiv',
+  sectionMailboxesTitle: 'Postfächer',
+  sectionGeneralTitle: 'Allgemein',
+  proxyTagPrefix: 'Proxy',
+  confirmDeleteBtn: 'Löschen?',
+  heroMetricsSummary: 'Aktiv {running}/{max} · Regeln {enabled}/{total}',
+  aiSetupTitle: 'Von AI-Agent einrichten lassen',
+  aiSetupDesc: 'Kopiere diesen Prompt in deinen AI-Agent, um Projekte und Proxy zu prüfen und die Einrichtung zu führen.',
+  aiSetupPromptLabel: 'AI-Einrichtungs-Prompt',
+  aiSetupPrompt:
+    'Ich habe das Orca-Plugin Mail Trigger (dengsixue-stack/mail-trigger) installiert. Hilf mir bei der Einrichtung:\n1. Führe `orca plugin list --json` und `orca project list --json` aus, um Plugin-Status und verfügbare Orca-Projekte zu prüfen.\n2. Frage nach meinen E-Mail-Konten (Multi-Postfach möglich) und zeige mir, wo ich ein App-Passwort erzeuge (Passwörter niemals im Klartext speichern).\n3. Prüfe bei Gmail/Outlook ggf. lokale Proxy-Einstellungen und weise auf Erkennen in den erweiterten Einstellungen hin.\n4. Hilf mir bei der ersten Regel (Absender-Allowlist, Zielprojekt, `plan-first`) und prüfe danach `orca plugin logs`.'
 }
 
 const fr: MessageCatalog = {
@@ -1872,7 +1938,18 @@ const fr: MessageCatalog = {
   proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 ou http://127.0.0.1:7897',
   detectProxyBtn: 'Détecter',
   msgProxyDetected: 'Proxy système détecté : {url}',
-  msgNoSystemProxy: 'Aucun proxy système détecté.'
+  msgNoSystemProxy: 'Aucun proxy système détecté.',
+  switchEnableShort: 'Actif',
+  sectionMailboxesTitle: 'Boîtes mail',
+  sectionGeneralTitle: 'Général',
+  proxyTagPrefix: 'Proxy',
+  confirmDeleteBtn: 'Confirmer',
+  heroMetricsSummary: 'Actifs {running}/{max} · Règles {enabled}/{total}',
+  aiSetupTitle: 'Configurer avec votre agent IA',
+  aiSetupDesc: 'Copiez ce prompt dans votre agent IA pour vérifier vos projets, le proxy et vous guider pas à pas.',
+  aiSetupPromptLabel: 'Prompt de configuration IA',
+  aiSetupPrompt:
+    'J’ai installé le plugin Orca Mail Trigger (dengsixue-stack/mail-trigger). Aide-moi à le configurer :\n1. Exécute `orca plugin list --json` et `orca project list --json` pour vérifier l’état du plugin et mes dépôts Orca.\n2. Demande-moi mes adresses e-mail (multi-boîtes pris en charge) et indique où créer un mot de passe d’application (ne jamais enregistrer de mot de passe en clair).\n3. Vérifie si un proxy local est nécessaire (ex. Gmail/Outlook) et rappelle d’utiliser Détecter dans les paramètres avancés.\n4. Aide-moi à créer ma première règle (expéditeurs autorisés, projet cible, mode `plan-first`) puis vérifie `orca plugin logs`.'
 }
 
 const es: MessageCatalog = {
@@ -2120,7 +2197,18 @@ const es: MessageCatalog = {
   proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 o http://127.0.0.1:7897',
   detectProxyBtn: 'Detectar',
   msgProxyDetected: 'Proxy del sistema detectado: {url}',
-  msgNoSystemProxy: 'No se detectó ningún proxy del sistema.'
+  msgNoSystemProxy: 'No se detectó ningún proxy del sistema.',
+  switchEnableShort: 'Activo',
+  sectionMailboxesTitle: 'Buzones',
+  sectionGeneralTitle: 'General',
+  proxyTagPrefix: 'Proxy',
+  confirmDeleteBtn: 'Confirmar',
+  heroMetricsSummary: 'Activos {running}/{max} · Reglas {enabled}/{total}',
+  aiSetupTitle: 'Configurar con tu agente IA',
+  aiSetupDesc: 'Copia este prompt en tu agente IA para revisar tus proyectos, el proxy y guiarte paso a paso.',
+  aiSetupPromptLabel: 'Prompt de configuración IA',
+  aiSetupPrompt:
+    'He instalado el plugin Mail Trigger para Orca (dengsixue-stack/mail-trigger). Ayúdame a configurarlo:\n1. Ejecuta `orca plugin list --json` y `orca project list --json` para comprobar el estado del plugin y mis proyectos en Orca.\n2. Pregúntame qué cuentas de correo quiero conectar (soporta multibuzón) e indícame dónde generar la contraseña de aplicación (nunca guardes contraseñas en texto plano).\n3. Si uso Gmail u Outlook con proxy, comprueba el proxy local y recuérdame usar Detectar en ajustes avanzados.\n4. Ayúdame a definir la primera regla (remitentes permitidos, proyecto destino y modo `plan-first`) y luego revisa `orca plugin logs`.'
 }
 
 export const MESSAGES: Record<UiLocale, MessageCatalog> = {

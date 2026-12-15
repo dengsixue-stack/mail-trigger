@@ -26,6 +26,21 @@ Convierte automáticamente correos `IMAP` coincidentes y deduplicados en espacio
 
 ---
 
+## Prompt de configuración con IA en 1 paso
+
+Copia y pega este prompt en tu agente de programación (**Orca Agent / Claude Code / Codex / Antigravity / Cursor**) para instalar y configurar **Mail Trigger** paso a paso:
+
+```text
+Ayúdame a instalar y configurar el plugin de Orca Mail Trigger (dengsixue-stack/mail-trigger):
+
+1. Comprobar e instalar: Ejecuta `orca plugin list --json` y, si no está instalado, `orca plugin install dengsixue-stack/mail-trigger --json`. Si devuelve `approval_required`, muéstrame el editor y los permisos solicitados y pide mi confirmación antes de usar `--approve <fingerprint>`.
+2. Revisar proyectos y red: Lista mis repositorios con `orca project list --json` y comprueba si Gmail/Outlook requiere un proxy local SOCKS5/HTTP.
+3. Abrir y guiar: Ejecuta `orca plugin open <pluginKey>`. Pregúntame qué cuentas quiero conectar (soporta multibuzón), indícame dónde generar la contraseña de aplicación (nunca guardes contraseñas en archivos de texto plano), recuérdame usar «Detectar» en ajustes avanzados si hay proxy y ayúdame a crear la primera regla (lista de remitentes permitidos, proyecto destino y modo `plan-first`).
+4. Verificar: Tras activar la conexión, revisa `orca plugin logs <pluginKey>` y `orca plugin list --json`.
+```
+
+---
+
 ## Inicio rápido en 3 pasos
 
 1. **Instala el plugin**: `orca plugin install dengsixue-stack/mail-trigger`

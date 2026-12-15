@@ -26,6 +26,24 @@ Turn matching IMAP emails into deduplicated, isolated Orca workspaces and coding
 
 ---
 
+## AI One-Click Setup Prompt
+
+Copy and paste the prompt below into your coding agent (**Orca Agent / Claude Code / Codex / Antigravity / Cursor**) to install and configure **Mail Trigger** step by step:
+
+```text
+Help me install and configure the Mail Trigger Orca plugin (dengsixue-stack/mail-trigger):
+
+1. Check & install: Run `orca plugin list --json` to see if `mail-trigger` is installed. If not, run `orca plugin install dengsixue-stack/mail-trigger --json`. When `approval_required` is returned, summarize the publisher (`dengsixue-stack`) and requested capabilities (`workspace:read/write/create`, `agent:launch`, `notifications:show`, `storage:own`, `secrets:own`), and ask my permission before re-running with `--approve <fingerprint>`.
+2. Inspect projects & network: Run `orca project list --json` to list my Orca repositories, and check whether my email provider (e.g., Gmail/Outlook vs. QQ/163/Alibaba/Tencent/Feishu) needs a local SOCKS5/HTTP proxy.
+3. Open & guide setup: Run `orca plugin open <pluginKey>` to open Mail Trigger in Orca's right sidebar. Ask me for:
+   - My email address(es) (supports multiple mailboxes) and show me where to get an App Password / authorization code (never ask me to save passwords in plaintext files);
+   - If I use Gmail/Outlook behind a proxy, remind me to click "Detect Proxy" under Advanced Connection Settings;
+   - Which Orca project(s) and sender allowlist (e.g., `notifications@github.com` or `@company.com`) to bind, keeping new rules on `plan-first` mode by default.
+4. Verify: Once I click "Verify, Save & Enable", check `orca plugin logs <pluginKey>` and `orca plugin list --json` to confirm it is running cleanly.
+```
+
+---
+
 ## 3-Step Quick Start
 
 1. **Install the plugin** via Orca CLI: `orca plugin install dengsixue-stack/mail-trigger`

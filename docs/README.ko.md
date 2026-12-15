@@ -26,6 +26,21 @@
 
 ---
 
+## AI 원클릭 설치·설정 프롬프트
+
+아래 프롬프트를 AI 코딩 에이전트(**Orca Agent / Claude Code / Codex / Antigravity / Cursor**)에 붙여넣으면 설치부터 프록시 확인 및 규칙 설정까지 안내받을 수 있습니다:
+
+```text
+Orca용 Mail Trigger 플러그인(dengsixue-stack/mail-trigger)을 설치하고 설정해 주세요:
+
+1. 확인 및 설치: `orca plugin list --json`으로 설치 여부를 확인하고, 없으면 `orca plugin install dengsixue-stack/mail-trigger --json`을 실행해 주세요. `approval_required`가 반환되면 게시자와 요청 권한을 먼저 설명하고 제 동의를 받은 뒤 `--approve <fingerprint>`로 완료해 주세요.
+2. 프로젝트 및 네트워크 확인: `orca project list --json`으로 Orca 저장소 목록을 확인하고, 연결할 메일함(다중 메일함 지원)과 Gmail/Outlook용 로컬 프록시 필요 여부를 확인해 주세요.
+3. 패널 열기 및 설정 안내: `orca plugin open <pluginKey>`로 Mail Trigger 패널을 열고 앱 비밀번호/인증 코드 발급 방법을 안내해 주세요(비밀번호는 평문 파일에 저장하지 말고 패널에만 입력). 프록시가 필요하면 고급 연결 설정의 '시스템 감지'를 안내하고, 발신자 허용 목록·대상 프로젝트·`plan-first` 모드로 첫 규칙 구성을 도와주세요.
+4. 상태 검증: 연결 활성화 후 `orca plugin logs <pluginKey>`와 실행 상태를 점검해 주세요.
+```
+
+---
+
 ## 3단계 빠른 시작
 
 1. **플러그인 설치**: `orca plugin install dengsixue-stack/mail-trigger`

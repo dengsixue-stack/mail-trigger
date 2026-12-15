@@ -675,3 +675,124 @@ test('worker migrates legacy single mailbox and isolates cursors, secrets, and r
     await githubServer.close()
   }
 })
+
+test('worker silently reconnects when an active IDLE connection is closed by peer without surfacing false error', async () => {
+  let idleAttempt = 0
+  let reconnectReached = false
+  let releaseSecondIdle: (() => void) | null = null
+
+  const stubClient = (): workerModule.ImapSessionLike => ({
+    supportsIdle: true,
+    async connect() {},
+    async login() {},
+    async examine(folder) {
+      return { folder, exists: 0, uidValidity: 1, uidNext: 1 }
+    },
+    async searchUidsAfter() {
+      return []
+    },
+    async fetchHeaders() {
+      return []
+    },
+    async fetchFullMessage() {
+      return null
+    },
+    async idle(signal) {
+      idleAttempt += 1
+      if (idleAttempt === 1) {
+        throw new Error('IMAP connection closed by peer')
+      }
+      reconnectReached = true
+      await new Promise<void>((resolve) => {
+        releaseSecondIdle = resolve
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      return 'aborted'
+    },
+    async close() {},
+    destroy() {
+      releaseSecondIdle?.()
+    }
+  })
+
+  const observedErrors: Array<string | null> = []
+  const fakeStorage = new Map<string, unknown>([
+    [
+      'mailboxes.list',
+      [
+        {
+          id: 'mb-idle',
+          label: 'Alibaba',
+          enabled: true,
+          preset: 'qiyealiyun',
+          host: 'imap.qiye.aliyun.com',
+          port: 993,
+          tlsMode: 'tls',
+          username: 'ops@company.com',
+          folder: 'INBOX',
+          pollIntervalSec: 60,
+          maxConcurrent: 3,
+          sendImapId: true,
+          allowSelfSignedCert: false
+        }
+      ]
+    ]
+  ])
+
+  const fakeOrca = {
+    storage: {
+      async get(key: string) {
+        return fakeStorage.get(key) ?? null
+      },
+      async set(key: string, val: unknown) {
+        fakeStorage.set(key, val)
+      }
+    },
+    secrets: {
+      async get(key: string) {
+        return key === 'imap.password.mb-idle' ? 'pwd' : null
+      },
+      async set() {},
+      async delete() {}
+    },
+    host: {
+      async call(method: string) {
+        if (method === 'project.list') return { projects: [], truncated: false }
+        if (method === 'workspace.list') return { workspaces: [], truncated: false }
+        if (method === 'secrets.protection') return { status: 'os-keyring' }
+        return {}
+      }
+    },
+    panels: {
+      handle() {},
+      post(_event: string, payload: { lastError?: string | null }) {
+        observedErrors.push(payload.lastError ?? null)
+      }
+    },
+    commands: {
+      register() {}
+    }
+  } as unknown as Parameters<typeof workerModule.createMailTriggerController>[0]
+
+  const ctrl = workerModule.createMailTriggerController(fakeOrca, {
+    createImapClient: stubClient,
+    sleep: async () => {}
+  })
+  try {
+    await ctrl.start()
+    for (let i = 0; i < 30 && !reconnectReached; i++) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.equal(reconnectReached, true)
+    assert.equal(
+      observedErrors.every((e) => e === null),
+      true,
+      `Expected no lastError flash on single IDLE drop, got: ${JSON.stringify(observedErrors)}`
+    )
+    const snap = await ctrl.getSnapshot()
+    assert.equal(snap.phase, 'listening')
+    assert.equal(snap.lastError, null)
+  } finally {
+    await ctrl.stop()
+  }
+})

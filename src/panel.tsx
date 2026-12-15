@@ -46,7 +46,6 @@ import {
   getDiscoveryDisplay,
   getProviderHint,
   getProviderLabel,
-  LOCALE_NATIVE_OPTIONS,
   LOCALE_SHORT_OPTIONS,
   normalizeLocalePref,
   resolveLocale,
@@ -87,6 +86,7 @@ const snapshotAtom = atom<PluginSnapshot | null>(null)
 const loadingAtom = atom(true)
 const busyAtom = atom<string | null>(null)
 const feedbackAtom = atom<FeedbackState>(null)
+const confirmDeleteKeyAtom = atom<string | null>(null)
 
 // 任务页筛选状态
 const taskSearchAtom = atom('')
@@ -801,6 +801,21 @@ export function setup(ctx: PanelContext): void {
     })
 }
 
+function renderAiSetupHintCard(loc: UiLocale) {
+  return (
+    <Box border radius="md" padding="md" background="card" gap="xs">
+      <Collapsible title={tr(loc, 'aiSetupTitle')} description={tr(loc, 'aiSetupDesc')}>
+        <CodeView
+          label={tr(loc, 'aiSetupPromptLabel')}
+          code={tr(loc, 'aiSetupPrompt')}
+          wrap
+          maxHeight="sm"
+        />
+      </Collapsible>
+    </Box>
+  )
+}
+
 function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
   const search = read(taskSearchAtom).trim().toLowerCase()
   const ruleFilter = read(taskRuleFilterAtom)
@@ -859,56 +874,83 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
 
   return (
     <Stack gap="sm">
-      <Row gap="xs" align="center">
-        <Box grow>
-          <Input
-            label={tr(loc, 'searchTasksLabel')}
-            labelHidden
-            type="search"
-            placeholder={tr(loc, 'searchTasksPlaceholder')}
-            value={read(taskSearchAtom)}
-            onChange={(val) => set(taskSearchAtom, val)}
-          />
-        </Box>
-        {snap.rules.length > 0 ? (
-          <Select
-            label={tr(loc, 'filterByRuleLabel')}
-            labelHidden
-            value={ruleFilter}
-            options={filterOptions}
-            onChange={(val) => set(taskRuleFilterAtom, val)}
-          />
-        ) : null}
-      </Row>
+      {snap.tasks.length > 0 ? (
+        <>
+          <Row gap="xs" align="center">
+            <Box grow>
+              <Input
+                label={tr(loc, 'searchTasksLabel')}
+                labelHidden
+                type="search"
+                placeholder={tr(loc, 'searchTasksPlaceholder')}
+                value={read(taskSearchAtom)}
+                onChange={(val) => set(taskSearchAtom, val)}
+              />
+            </Box>
+            {snap.rules.length > 0 ? (
+              <Select
+                label={tr(loc, 'filterByRuleLabel')}
+                labelHidden
+                value={ruleFilter}
+                options={filterOptions}
+                onChange={(val) => set(taskRuleFilterAtom, val)}
+              />
+            ) : null}
+          </Row>
 
-      <Row justify="between" align="center" wrap gap="xs">
-        <Row gap="xs" wrap align="center">
-          {statusChips.map((chip) => (
-            <Button
-              key={chip.id}
-              size="xs"
-              variant={statusFilter === chip.id ? 'solid' : 'ghost'}
-              onPress={() => set(taskStatusFilterAtom, chip.id)}
-            >
-              {chip.label}
-            </Button>
-          ))}
-        </Row>
-        {snap.tasks.length > 0 ? (
-          <Button
-            variant="ghost"
-            size="xs"
-            tone="danger"
-            disabled={busy !== null}
-            onPress={() => clearTaskHistory()}
-          >
-            {tr(loc, 'clearHistory')}
-          </Button>
-        ) : null}
-      </Row>
+          <Row justify="between" align="center" wrap gap="xs">
+            <Row gap="xs" wrap align="center">
+              {statusChips.map((chip) => (
+                <Button
+                  key={chip.id}
+                  size="xs"
+                  variant={statusFilter === chip.id ? 'solid' : 'ghost'}
+                  onPress={() => set(taskStatusFilterAtom, chip.id)}
+                >
+                  {chip.label}
+                </Button>
+              ))}
+            </Row>
+            {read(confirmDeleteKeyAtom) === 'tasks:clear' ? (
+              <Row gap="xs" align="center">
+                <Button
+                  variant="solid"
+                  size="xs"
+                  tone="danger"
+                  disabled={busy !== null}
+                  onPress={() => {
+                    set(confirmDeleteKeyAtom, null)
+                    void clearTaskHistory()
+                  }}
+                >
+                  {tr(loc, 'confirmDeleteBtn')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onPress={() => set(confirmDeleteKeyAtom, null)}
+                >
+                  {tr(loc, 'cancelBtn')}
+                </Button>
+              </Row>
+            ) : (
+              <Button
+                variant="ghost"
+                size="xs"
+                tone="danger"
+                disabled={busy !== null}
+                onPress={() => set(confirmDeleteKeyAtom, 'tasks:clear')}
+              >
+                {tr(loc, 'clearHistory')}
+              </Button>
+            )}
+          </Row>
+        </>
+      ) : null}
 
       {filteredTasks.length === 0 ? (
-        <EmptyState
+        <Stack gap="sm">
+          <EmptyState
           icon={isUnconfigured ? 'settings' : hasNoRules ? 'filter' : 'bell'}
           title={
             isUnconfigured
@@ -963,6 +1005,8 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
             </Button>
           ) : undefined}
         </EmptyState>
+        {isUnconfigured ? renderAiSetupHintCard(loc) : null}
+        </Stack>
       ) : (
         <Stack gap="xs">
           {filteredTasks.map((task) => {
@@ -973,9 +1017,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
                 ? 'danger'
                 : task.status === 'done'
                   ? 'success'
-                  : task.status === 'working' || task.status === 'dispatched'
-                    ? 'accent'
-                    : true
+                  : true
             const cardBg = task.status === 'duplicate_skipped' ? 'muted' : 'card'
 
             return (
@@ -983,9 +1025,9 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
                 key={task.id}
                 border={cardBorder}
                 radius="md"
-                padding="sm"
+                padding="md"
                 background={cardBg}
-                gap="xs"
+                gap="sm"
               >
                 <Row justify="between" align="start" gap="xs">
                   <Box grow>
@@ -1140,231 +1182,237 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null, loc: UiLoca
         </Callout>
       ) : null}
 
-      <Field label={tr(loc, 'ruleNameLabel')} required>
-        <Input
-          label={tr(loc, 'ruleNameLabel')}
-          labelHidden
-          placeholder={tr(loc, 'ruleNamePlaceholder')}
-          value={read(rNameAtom)}
-          onChange={(v) => set(rNameAtom, v)}
-        />
-      </Field>
-
-      <Row gap="xs">
-        <Box grow>
-          <Field label={tr(loc, 'targetProjectLabel')} required>
-            <Select
-              label={tr(loc, 'targetProjectLabel')}
-              labelHidden
-              value={selectedProjId}
-              disabled={snap.projects.length === 0}
-              options={projectOptions}
-              onChange={(v) => set(rProjectIdAtom, v)}
-            />
-          </Field>
-        </Box>
-        <Box grow>
-          <Field label={tr(loc, 'sourceMailboxLabel')}>
-            <Select
-              label={tr(loc, 'sourceMailboxLabel')}
-              labelHidden
-              value={selectedMailboxId || ANY_MAILBOX_SENTINEL}
-              options={mailboxOptions}
-              onChange={(v) => set(rMailboxIdAtom, v === ANY_MAILBOX_SENTINEL ? '' : v)}
-            />
-          </Field>
-        </Box>
-      </Row>
-
-      <Row gap="xs">
-        <Box grow>
-          <Field label={tr(loc, 'baseBranchOptional')}>
-            <Input
-              label={tr(loc, 'baseBranchLabel')}
-              labelHidden
-              placeholder={tr(loc, 'baseBranchPlaceholder')}
-              value={read(rBaseBranchAtom)}
-              onChange={(v) => set(rBaseBranchAtom, v)}
-            />
-          </Field>
-        </Box>
-        <Box grow>
-          <Field label={tr(loc, 'codingAgentLabel')}>
-            <Select
-              label={tr(loc, 'codingAgentLabel')}
-              labelHidden
-              value={read(rAgentAtom)}
-              options={agentOptions}
-              onChange={(v) => set(rAgentAtom, v)}
-            />
-          </Field>
-        </Box>
-      </Row>
-
-      <Field
-        label={tr(loc, 'allowedSendersLabel')}
-        description={tr(loc, 'allowedSendersDesc')}
-        required
-      >
-        <Textarea
-          label={tr(loc, 'allowedSendersShort')}
-          labelHidden
-          rows={2}
-          placeholder="alerts@example.com, @your-company.com"
-          value={read(rAllowedSendersAtom)}
-          onChange={(v) => set(rAllowedSendersAtom, v)}
-        />
-      </Field>
-
-      <Field label={tr(loc, 'subjectKeywordsLabel')}>
-        <Input
-          label={tr(loc, 'subjectKeywordsShort')}
-          labelHidden
-          placeholder={tr(loc, 'subjectKeywordsPlaceholder')}
-          value={read(rSubjectKeywordsAtom)}
-          onChange={(v) => set(rSubjectKeywordsAtom, v)}
-        />
-      </Field>
-
-      <Field label={tr(loc, 'bodyKeywordsLabel')}>
-        <Input
-          label={tr(loc, 'bodyKeywordsShort')}
-          labelHidden
-          placeholder={tr(loc, 'bodyKeywordsPlaceholder')}
-          value={read(rBodyKeywordsAtom)}
-          onChange={(v) => set(rBodyKeywordsAtom, v)}
-        />
-      </Field>
-
-      <Field label={tr(loc, 'executionModeLabel')}>
-        <RadioGroup
-          label={tr(loc, 'executionModeLabel')}
-          labelHidden
-          value={read(rExecutionModeAtom)}
-          options={modeOptions}
-          onChange={(v) => set(rExecutionModeAtom, v as RuleExecutionMode)}
-        />
-      </Field>
-
-      <Collapsible title={tr(loc, 'advancedRuleSection')}>
-        <Stack gap="sm">
-          <Field
-            label={tr(loc, 'dedupRegexLabel')}
-            description={tr(loc, 'dedupRegexDesc')}
-          >
-            <Input
-              label={tr(loc, 'dedupRegexShort')}
-              labelHidden
-              placeholder="ISSUE-(\d+)|#(\d+)"
-              value={read(rDedupRegexAtom)}
-              onChange={(v) => set(rDedupRegexAtom, v)}
-            />
-          </Field>
-
-          <Field
-            label={tr(loc, 'promptTemplateLabel')}
-            description={tr(loc, 'promptTemplateDesc')}
-          >
-            <Textarea
-              label={tr(loc, 'promptTemplateShort')}
-              labelHidden
-              rows={4}
-              placeholder={tr(loc, 'promptTemplatePlaceholder')}
-              value={read(rPromptTemplateAtom)}
-              onChange={(v) => set(rPromptTemplateAtom, v)}
-            />
-          </Field>
-
-          <Switch
-            label={tr(loc, 'openWorkspaceSwitch')}
-            checked={read(rOpenWorkspaceAtom)}
-            onChange={(c) => set(rOpenWorkspaceAtom, c)}
-          />
-          <Switch
-            label={tr(loc, 'ruleEnabledSwitch')}
-            checked={read(rEnabledAtom)}
-            onChange={(c) => set(rEnabledAtom, c)}
-          />
-        </Stack>
-      </Collapsible>
-
-      <Collapsible title={tr(loc, 'dryRunSection')}>
-        <Stack gap="xs">
+      <Box border radius="md" padding="lg" background="card" gap="md">
+        <Field label={tr(loc, 'ruleNameLabel')} required>
           <Input
-            label={tr(loc, 'sampleFromLabel')}
-            placeholder="alerts@example.com"
-            value={read(drySenderAtom)}
-            onChange={(v) => set(drySenderAtom, v)}
+            label={tr(loc, 'ruleNameLabel')}
+            labelHidden
+            placeholder={tr(loc, 'ruleNamePlaceholder')}
+            value={read(rNameAtom)}
+            onChange={(v) => set(rNameAtom, v)}
           />
-          <Input
-            label={tr(loc, 'sampleSubjectLabel')}
-            placeholder="[Prod] Crash in Checkout ISSUE-402"
-            value={read(drySubjectAtom)}
-            onChange={(v) => set(drySubjectAtom, v)}
-          />
+        </Field>
+
+        <Row gap="sm">
+          <Box grow>
+            <Field label={tr(loc, 'targetProjectLabel')} required>
+              <Select
+                label={tr(loc, 'targetProjectLabel')}
+                labelHidden
+                value={selectedProjId}
+                disabled={snap.projects.length === 0}
+                options={projectOptions}
+                onChange={(v) => set(rProjectIdAtom, v)}
+              />
+            </Field>
+          </Box>
+          <Box grow>
+            <Field label={tr(loc, 'sourceMailboxLabel')}>
+              <Select
+                label={tr(loc, 'sourceMailboxLabel')}
+                labelHidden
+                value={selectedMailboxId || ANY_MAILBOX_SENTINEL}
+                options={mailboxOptions}
+                onChange={(v) => set(rMailboxIdAtom, v === ANY_MAILBOX_SENTINEL ? '' : v)}
+              />
+            </Field>
+          </Box>
+        </Row>
+
+        <Row gap="sm">
+          <Box grow>
+            <Field label={tr(loc, 'baseBranchOptional')}>
+              <Input
+                label={tr(loc, 'baseBranchLabel')}
+                labelHidden
+                placeholder={tr(loc, 'baseBranchPlaceholder')}
+                value={read(rBaseBranchAtom)}
+                onChange={(v) => set(rBaseBranchAtom, v)}
+              />
+            </Field>
+          </Box>
+          <Box grow>
+            <Field label={tr(loc, 'codingAgentLabel')}>
+              <Select
+                label={tr(loc, 'codingAgentLabel')}
+                labelHidden
+                value={read(rAgentAtom)}
+                options={agentOptions}
+                onChange={(v) => set(rAgentAtom, v)}
+              />
+            </Field>
+          </Box>
+        </Row>
+
+        <Field
+          label={tr(loc, 'allowedSendersLabel')}
+          description={tr(loc, 'allowedSendersDesc')}
+          required
+        >
           <Textarea
-            label={tr(loc, 'sampleBodyLabel')}
+            label={tr(loc, 'allowedSendersShort')}
+            labelHidden
             rows={2}
-            placeholder={tr(loc, 'sampleBodyPlaceholder')}
-            value={read(dryBodyAtom)}
-            onChange={(v) => set(dryBodyAtom, v)}
+            placeholder="alerts@example.com, @your-company.com"
+            value={read(rAllowedSendersAtom)}
+            onChange={(v) => set(rAllowedSendersAtom, v)}
           />
-          <Button
-            size="sm"
-            variant="outline"
-            icon="play"
-            disabled={busy !== null}
-            onPress={() => executeRuleDryRun()}
-          >
-            {tr(loc, 'testRuleBtn')}
-          </Button>
-          {dryRes ? (
-            <Stack gap="xs">
-              <Callout
-                tone={dryRes.matched ? 'success' : 'warning'}
-                title={
-                  dryRes.matched
-                    ? tr(loc, 'dryRunMatchedTitle')
-                    : tr(loc, 'dryRunNotMatchedTitle')
-                }
-              >
-                {dryRes.reason}
-              </Callout>
-              <KeyValue
-                items={[
-                  { label: tr(loc, 'dedupKeyLabel'), value: dryRes.dedupKey, code: true },
-                  { label: tr(loc, 'workspaceLabel'), value: dryRes.workspaceName, code: true }
-                ]}
-              />
-              <CodeView
-                label={tr(loc, 'dryRunPromptPreviewLabel')}
-                code={dryRes.promptPreview}
-                wrap
-                maxHeight="sm"
-              />
-            </Stack>
-          ) : null}
-        </Stack>
-      </Collapsible>
+        </Field>
 
-      <Row gap="xs">
-        <Button
-          variant="solid"
-          tone="accent"
-          icon="check"
-          disabled={busy !== null}
-          onPress={() => saveRuleDraft()}
-        >
-          {tr(loc, 'saveRuleBtn')}
-        </Button>
-        <Button
-          variant="outline"
-          disabled={busy !== null}
-          onPress={() => set(editingRuleIdAtom, null)}
-        >
-          {tr(loc, 'cancelBtn')}
-        </Button>
-      </Row>
+        <Field label={tr(loc, 'subjectKeywordsLabel')}>
+          <Input
+            label={tr(loc, 'subjectKeywordsShort')}
+            labelHidden
+            placeholder={tr(loc, 'subjectKeywordsPlaceholder')}
+            value={read(rSubjectKeywordsAtom)}
+            onChange={(v) => set(rSubjectKeywordsAtom, v)}
+          />
+        </Field>
+
+        <Field label={tr(loc, 'bodyKeywordsLabel')}>
+          <Input
+            label={tr(loc, 'bodyKeywordsShort')}
+            labelHidden
+            placeholder={tr(loc, 'bodyKeywordsPlaceholder')}
+            value={read(rBodyKeywordsAtom)}
+            onChange={(v) => set(rBodyKeywordsAtom, v)}
+          />
+        </Field>
+
+        <Field label={tr(loc, 'executionModeLabel')}>
+          <RadioGroup
+            label={tr(loc, 'executionModeLabel')}
+            labelHidden
+            value={read(rExecutionModeAtom)}
+            options={modeOptions}
+            onChange={(v) => set(rExecutionModeAtom, v as RuleExecutionMode)}
+          />
+        </Field>
+
+        <Row gap="xs">
+          <Button
+            variant="solid"
+            tone="accent"
+            icon="check"
+            disabled={busy !== null}
+            onPress={() => saveRuleDraft()}
+          >
+            {tr(loc, 'saveRuleBtn')}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={busy !== null}
+            onPress={() => set(editingRuleIdAtom, null)}
+          >
+            {tr(loc, 'cancelBtn')}
+          </Button>
+        </Row>
+      </Box>
+
+      <Box border radius="md" padding="md" background="card" gap="sm">
+        <Collapsible title={tr(loc, 'advancedRuleSection')}>
+          <Stack gap="sm">
+            <Field
+              label={tr(loc, 'dedupRegexLabel')}
+              description={tr(loc, 'dedupRegexDesc')}
+            >
+              <Input
+                label={tr(loc, 'dedupRegexShort')}
+                labelHidden
+                placeholder="ISSUE-(\d+)|#(\d+)"
+                value={read(rDedupRegexAtom)}
+                onChange={(v) => set(rDedupRegexAtom, v)}
+              />
+            </Field>
+
+            <Field
+              label={tr(loc, 'promptTemplateLabel')}
+              description={tr(loc, 'promptTemplateDesc')}
+            >
+              <Textarea
+                label={tr(loc, 'promptTemplateShort')}
+                labelHidden
+                rows={4}
+                placeholder={tr(loc, 'promptTemplatePlaceholder')}
+                value={read(rPromptTemplateAtom)}
+                onChange={(v) => set(rPromptTemplateAtom, v)}
+              />
+            </Field>
+
+            <Switch
+              label={tr(loc, 'openWorkspaceSwitch')}
+              checked={read(rOpenWorkspaceAtom)}
+              onChange={(c) => set(rOpenWorkspaceAtom, c)}
+            />
+            <Switch
+              label={tr(loc, 'ruleEnabledSwitch')}
+              checked={read(rEnabledAtom)}
+              onChange={(c) => set(rEnabledAtom, c)}
+            />
+          </Stack>
+        </Collapsible>
+
+        <Collapsible title={tr(loc, 'dryRunSection')}>
+          <Stack gap="xs">
+            <Input
+              label={tr(loc, 'sampleFromLabel')}
+              placeholder="alerts@example.com"
+              value={read(drySenderAtom)}
+              onChange={(v) => set(drySenderAtom, v)}
+            />
+            <Input
+              label={tr(loc, 'sampleSubjectLabel')}
+              placeholder="[Prod] Crash in Checkout ISSUE-402"
+              value={read(drySubjectAtom)}
+              onChange={(v) => set(drySubjectAtom, v)}
+            />
+            <Textarea
+              label={tr(loc, 'sampleBodyLabel')}
+              rows={2}
+              placeholder={tr(loc, 'sampleBodyPlaceholder')}
+              value={read(dryBodyAtom)}
+              onChange={(v) => set(dryBodyAtom, v)}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              icon="play"
+              disabled={busy !== null}
+              onPress={() => executeRuleDryRun()}
+            >
+              {tr(loc, 'testRuleBtn')}
+            </Button>
+            {dryRes ? (
+              <Stack gap="xs">
+                <Callout
+                  tone={dryRes.matched ? 'success' : 'warning'}
+                  title={
+                    dryRes.matched
+                      ? tr(loc, 'dryRunMatchedTitle')
+                      : tr(loc, 'dryRunNotMatchedTitle')
+                  }
+                >
+                  {dryRes.reason}
+                </Callout>
+                <KeyValue
+                  items={[
+                    { label: tr(loc, 'dedupKeyLabel'), value: dryRes.dedupKey, code: true },
+                    { label: tr(loc, 'workspaceLabel'), value: dryRes.workspaceName, code: true }
+                  ]}
+                />
+                <CodeView
+                  label={tr(loc, 'dryRunPromptPreviewLabel')}
+                  code={dryRes.promptPreview}
+                  wrap
+                  maxHeight="sm"
+                />
+              </Stack>
+            ) : null}
+          </Stack>
+        </Collapsible>
+      </Box>
+
+      {snap.mailboxes.length === 0 ? renderAiSetupHintCard(loc) : null}
     </Stack>
   )
 }
@@ -1415,15 +1463,33 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
               : boundMailbox
                 ? getMailboxDisplay(boundMailbox.config)
                 : `${rule.mailboxId} (${tr(loc, 'mailboxDeletedSuffix')})`
+            const confirmKey = `rule:${rule.id}`
+            const isConfirming = read(confirmDeleteKeyAtom) === confirmKey
+
+            const condParts = [rule.allowedSenders.join(', ') || '-']
+            if (rule.subjectKeywords.length > 0) {
+              condParts.push(`${tr(loc, 'subjectContains')} [${rule.subjectKeywords.join(' + ')}]`)
+            }
+            if (rule.bodyKeywords.length > 0) {
+              condParts.push(`${tr(loc, 'bodyContains')} [${rule.bodyKeywords.join(' + ')}]`)
+            }
+            const routeParts = [
+              mailboxBadgeText,
+              rule.projectName || rule.projectId,
+              rule.agent || tr(loc, 'workspaceOnlyTag'),
+              rule.executionMode === 'plan-first' ? tr(loc, 'planFirstBadge') : tr(loc, 'autoFixBadge')
+            ]
+            if (rule.baseBranch) routeParts.push(rule.baseBranch)
+            if (rule.dedupRegex) routeParts.push(rule.dedupRegex)
 
             return (
               <Box
                 key={rule.id}
-                border={rule.enabled ? 'accent' : true}
+                border
                 radius="md"
-                padding="sm"
+                padding="md"
                 background={rule.enabled ? 'card' : 'muted'}
-                gap="xs"
+                gap="sm"
               >
                 <Row justify="between" align="center" gap="xs">
                   <Row gap="xs" align="center" wrap>
@@ -1433,76 +1499,66 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
                     <Badge tone={rule.enabled ? 'success' : 'neutral'}>
                       {rule.enabled ? tr(loc, 'ruleActiveBadge') : tr(loc, 'ruleOffBadge')}
                     </Badge>
-                  </Row>
-                  <Switch
-                    label={tr(loc, 'enableRuleAria', { name: rule.name })}
-                    checked={rule.enabled}
-                    disabled={busy !== null}
-                    onChange={(c) => void toggleRuleEnabled(rule.id, c)}
-                  />
-                </Row>
-
-                <Box
-                  background={rule.enabled ? 'muted' : 'card'}
-                  radius="sm"
-                  padding="xs"
-                  gap="xs"
-                >
-                  <Text size="xs" muted>
-                    {`${tr(loc, 'whenFrom')} ${rule.allowedSenders.join(', ') || '-'}${
-                      rule.subjectKeywords.length > 0
-                        ? ` · ${tr(loc, 'subjectContains')} [${rule.subjectKeywords.join(' + ')}]`
-                        : ''
-                    }${
-                      rule.bodyKeywords.length > 0
-                        ? ` · ${tr(loc, 'bodyContains')} [${rule.bodyKeywords.join(' + ')}]`
-                        : ''
-                    }`}
-                  </Text>
-                  <Row gap="xs" wrap align="center">
-                    <Badge tone={!rule.mailboxId || boundMailbox ? 'neutral' : 'warning'}>
-                      {mailboxBadgeText}
-                    </Badge>
-                    <Text size="xs" muted>
-                      {tr(loc, 'routeTo')}
-                    </Text>
-                    <Badge tone="accent">{rule.projectName || rule.projectId}</Badge>
-                    {rule.baseBranch ? <Badge tone="neutral">{rule.baseBranch}</Badge> : null}
-                    <Badge tone="neutral">
-                      {rule.agent || tr(loc, 'workspaceOnlyTag')}
-                    </Badge>
-                    <Badge tone={rule.executionMode === 'plan-first' ? 'neutral' : 'warning'}>
-                      {rule.executionMode === 'plan-first'
-                        ? tr(loc, 'planFirstBadge')
-                        : tr(loc, 'autoFixBadge')}
-                    </Badge>
-                    {rule.dedupRegex ? (
-                      <Badge tone="neutral">{`${tr(loc, 'dedupBadgePrefix')}: ${rule.dedupRegex}`}</Badge>
+                    {rule.mailboxId && !boundMailbox ? (
+                      <Badge tone="warning">{tr(loc, 'mailboxDeletedSuffix')}</Badge>
                     ) : null}
                   </Row>
-                </Box>
-
-                <Row justify="end" gap="xs">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    icon="edit"
-                    disabled={busy !== null}
-                    onPress={() => openExistingRuleEditor(rule)}
-                  >
-                    {tr(loc, 'editTestBtn')}
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    tone="danger"
-                    icon="delete"
-                    disabled={busy !== null}
-                    onPress={() => deleteRuleById(rule.id)}
-                  >
-                    {tr(loc, 'deleteBtn')}
-                  </Button>
+                  {isConfirming ? (
+                    <Row gap="xs" align="center">
+                      <Button
+                        size="xs"
+                        variant="solid"
+                        tone="danger"
+                        disabled={busy !== null}
+                        onPress={() => {
+                          set(confirmDeleteKeyAtom, null)
+                          void deleteRuleById(rule.id)
+                        }}
+                      >
+                        {tr(loc, 'confirmDeleteBtn')}
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onPress={() => set(confirmDeleteKeyAtom, null)}
+                      >
+                        {tr(loc, 'cancelBtn')}
+                      </Button>
+                    </Row>
+                  ) : (
+                    <Row gap="xs" align="center">
+                      <IconButton
+                        icon={rule.enabled ? 'pause' : 'play'}
+                        label={tr(loc, 'enableRuleAria', { name: rule.name })}
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy !== null}
+                        onPress={() => void toggleRuleEnabled(rule.id, !rule.enabled)}
+                      />
+                      <IconButton
+                        icon="edit"
+                        label={`${tr(loc, 'editBtn')} ${rule.name}`}
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy !== null}
+                        onPress={() => openExistingRuleEditor(rule)}
+                      />
+                      <IconButton
+                        icon="delete"
+                        label={`${tr(loc, 'deleteBtn')} ${rule.name}`}
+                        size="xs"
+                        variant="ghost"
+                        tone="danger"
+                        disabled={busy !== null}
+                        onPress={() => set(confirmDeleteKeyAtom, confirmKey)}
+                      />
+                    </Row>
+                  )}
                 </Row>
+
+                <Text size="xs" muted truncate>
+                  {`${condParts.join(' · ')} → ${routeParts.join(' · ')}`}
+                </Text>
               </Box>
             )
           })}
@@ -1525,43 +1581,10 @@ function getDiscoverySourceBadge(source: MailboxDiscoveryResult['source'], loc: 
   }
 }
 
-function renderLanguageCard(loc: UiLocale) {
-  const fullLangOptions = [
-    {
-      value: 'auto',
-      label: tr(loc, 'langFollowOrca', { host: env.locale || 'auto' })
-    },
-    ...LOCALE_NATIVE_OPTIONS
-  ]
-
-  return (
-    <Box border radius="md" padding="sm" background="card" gap="xs">
-      <Row justify="between" align="center" gap="xs">
-        <Text weight="semibold" size="sm">
-          {tr(loc, 'langPrefsTitle')}
-        </Text>
-        <Badge tone="neutral">{loc}</Badge>
-      </Row>
-      <Field label={tr(loc, 'langSelectField')}>
-        <Select
-          label={tr(loc, 'langSelectField')}
-          labelHidden
-          value={normalizeLocalePref(read(localePrefAtom))}
-          options={fullLangOptions}
-          onChange={(val) => set(localePrefAtom, val as LocalePref)}
-        />
-      </Field>
-    </Box>
-  )
-}
-
 function renderMailboxEditor(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
   const editingId = read(editingMailboxIdAtom)
   const isNew = editingId === '__new__' || snap.mailboxes.length === 0
   const hasSavedPassword = read(mbHasSavedPasswordAtom)
-  const existingSnapshot = !isNew
-    ? snap.mailboxes.find((m) => m.config.id === editingId) ?? null
-    : null
 
   const presetId = read(mbPresetAtom)
   const presetInfo = PROVIDER_PRESETS[presetId] ?? PROVIDER_PRESETS.custom
@@ -1587,11 +1610,13 @@ function renderMailboxEditor(snap: PluginSnapshot, busy: string | null, loc: UiL
     ? discoveryDisplay.hint
     : getProviderHint(presetInfo.id, loc)
   const activeHelpUrl = discovery ? discovery.authHelpUrl : presetInfo.authHelpUrl
-  const activeTitle = discoveryDisplay
-    ? discoveryDisplay.title
+  const serverLabel = discoveryDisplay
+    ? discovery?.found && discovery.host
+      ? `${discoveryDisplay.title} · ${discovery.host}:${discovery.port}`
+      : discoveryDisplay.title
     : currentHost
-      ? getProviderLabel(presetInfo.id, loc)
-      : tr(loc, 'discoverAutoTitle')
+      ? `${getProviderLabel(presetInfo.id, loc)} · ${currentHost}:${currentPort}`
+      : ''
 
   return (
     <Stack gap="sm">
@@ -1613,221 +1638,126 @@ function renderMailboxEditor(snap: PluginSnapshot, busy: string | null, loc: UiL
         </Row>
       ) : null}
 
-      {existingSnapshot && existingSnapshot.hasPassword && existingSnapshot.config.host ? (
-        <Box
-          border={
-            existingSnapshot.phase === 'error'
-              ? 'danger'
-              : existingSnapshot.config.enabled
-                ? 'success'
-                : true
-          }
-          background={
-            existingSnapshot.phase === 'error'
-              ? 'danger'
-              : existingSnapshot.config.enabled
-                ? 'success'
-                : 'card'
-          }
-          radius="md"
-          padding="sm"
-          gap="xs"
-        >
-          <Row justify="between" align="center" gap="xs">
-            <Text weight="semibold" size="sm" truncate>
-              {getMailboxDisplay(existingSnapshot.config)}
-            </Text>
-            <Badge tone={existingSnapshot.config.enabled ? 'success' : 'neutral'}>
-              {existingSnapshot.config.enabled
-                ? tr(loc, 'connectedStatusActive')
-                : tr(loc, 'connectedStatusPaused')}
-            </Badge>
-          </Row>
-          <Row gap="xs" wrap align="center">
-            <Badge tone="neutral">
-              {`${existingSnapshot.config.host}:${existingSnapshot.config.port}/${existingSnapshot.config.folder}`}
-            </Badge>
-            <Badge tone="success">{tr(loc, 'osKeyringBadge')}</Badge>
-            <Badge tone="neutral">{`UID ${existingSnapshot.cursor.lastUid}`}</Badge>
-          </Row>
-        </Box>
-      ) : snap.mailboxes.length === 0 ? (
-        <Callout tone="accent" icon="zap" title={tr(loc, 'quickSetupTitle')}>
-          {tr(loc, 'quickSetupDesc')}
-        </Callout>
-      ) : null}
-
       {snap.secretProtection === 'unavailable' ? (
         <Callout tone="warning" title={tr(loc, 'keyringUnavailableTitle')}>
           {tr(loc, 'keyringUnavailableDesc')}
         </Callout>
       ) : null}
 
-      <Field label={tr(loc, 'mailboxAliasLabel')}>
-        <Input
-          label={tr(loc, 'mailboxAliasLabel')}
-          labelHidden
-          placeholder={tr(loc, 'mailboxAliasPlaceholder')}
-          value={read(mbLabelAtom)}
-          onChange={(val) => {
-            set(mailboxDirtyAtom, true)
-            set(mbLabelAtom, val)
-          }}
-        />
-      </Field>
+      <Box border radius="md" padding="lg" background="card" gap="md">
+        <Field label={tr(loc, 'emailAddressLabel')} required>
+          <Row gap="sm" align="center">
+            <Box grow>
+              <Input
+                label={tr(loc, 'emailAddressLabel')}
+                labelHidden
+                placeholder="name@company.com"
+                value={read(mbUsernameAtom)}
+                onChange={handleUsernameInputChange}
+                onSubmit={(val) => void discoverMailboxSettings(val)}
+              />
+            </Box>
+            <Button
+              size="sm"
+              variant="outline"
+              icon="search"
+              disabled={busy !== null}
+              onPress={() => discoverMailboxSettings()}
+            >
+              {busy === 'discover' ? tr(loc, 'detectingBtn') : tr(loc, 'detectBtn')}
+            </Button>
+          </Row>
+        </Field>
 
-      <Field
-        label={tr(loc, 'emailAddressLabel')}
-        description={tr(loc, 'emailAddressDesc')}
-        required
-      >
-        <Row gap="xs" align="center">
-          <Box grow>
-            <Input
-              label={tr(loc, 'emailAddressLabel')}
-              labelHidden
-              placeholder="name@company.com"
-              value={read(mbUsernameAtom)}
-              onChange={handleUsernameInputChange}
-              onSubmit={(val) => void discoverMailboxSettings(val)}
-            />
-          </Box>
-          <Button
-            size="sm"
-            variant="outline"
-            icon="search"
-            disabled={busy !== null}
-            onPress={() => discoverMailboxSettings()}
-          >
-            {busy === 'discover' ? tr(loc, 'detectingBtn') : tr(loc, 'detectBtn')}
-          </Button>
-        </Row>
-      </Field>
-
-      <Callout
-        tone={discovery && !discovery.found ? 'warning' : 'accent'}
-        title={activeTitle}
-        icon="info"
-      >
-        <Stack gap="xs">
-          {discovery ? (
-            <Row gap="xs" wrap align="center">
-              <Badge tone={discovery.found ? 'success' : 'warning'}>
-                {getDiscoverySourceBadge(discovery.source, loc)}
-              </Badge>
-              {discovery.host ? (
-                <Badge tone="neutral">{`${discovery.host}:${discovery.port}`}</Badge>
-              ) : null}
-              {discovery.mxExchange ? (
-                <Badge tone="neutral">{`MX: ${discovery.mxExchange}`}</Badge>
+        {discovery && !discovery.found ? (
+          <Callout tone="warning" title={discoveryDisplay?.title ?? tr(loc, 'discoverAutoTitle')}>
+            <Text size="xs">{activeHint}</Text>
+          </Callout>
+        ) : serverLabel || activeHelpUrl ? (
+          <Box background="muted" radius="sm" padding="sm" gap="xs">
+            <Row justify="between" align="center" wrap gap="xs">
+              <Text size="xs" muted>
+                {serverLabel || tr(loc, 'discoverAutoTitle')}
+              </Text>
+              {activeHelpUrl ? (
+                <Link href={activeHelpUrl}>{tr(loc, 'openAuthHelpLink')}</Link>
               ) : null}
             </Row>
-          ) : currentHost ? (
-            <Row gap="xs" wrap align="center">
-              <Badge tone="neutral">{`${currentHost}:${currentPort}`}</Badge>
-              <Badge tone="neutral">{read(mbFolderAtom) || 'INBOX'}</Badge>
-            </Row>
-          ) : null}
-
-          <Text size="xs">{activeHint}</Text>
-
-          {activeHelpUrl ? (
-            <Link href={activeHelpUrl}>
-              {tr(loc, 'openAuthHelpLink')}
-            </Link>
-          ) : null}
-        </Stack>
-      </Callout>
-
-      <Field
-        label={tr(loc, 'appPasswordLabel')}
-        description={
-          hasSavedPassword ? tr(loc, 'appPasswordDescSaved') : tr(loc, 'appPasswordDescNew')
-        }
-      >
-        <Row gap="xs" align="center">
-          <Box grow>
-            <Input
-              label={tr(loc, 'appPasswordLabel')}
-              labelHidden
-              type="password"
-              placeholder={
-                hasSavedPassword
-                  ? tr(loc, 'appPasswordPlaceholderSaved')
-                  : tr(loc, 'appPasswordPlaceholderNew')
-              }
-              value={read(mbPasswordAtom)}
-              onChange={(val) => {
-                set(friendlyErrorAtom, null)
-                set(mbPasswordAtom, val)
-              }}
-              onSubmit={() => void connectAndSaveMailbox()}
-            />
+            {discovery ? <Text size="xs" muted>{activeHint}</Text> : null}
           </Box>
-          {hasSavedPassword ? <Badge tone="success">{tr(loc, 'savedBadge')}</Badge> : null}
-        </Row>
-      </Field>
-
-      <Row gap="xs" wrap>
-        <Button
-          variant="solid"
-          tone="accent"
-          icon="check"
-          disabled={busy !== null}
-          onPress={() => connectAndSaveMailbox()}
-        >
-          {busy === 'connectAndSave'
-            ? tr(loc, 'connectingBtn')
-            : tr(loc, 'connectAndEnableBtn')}
-        </Button>
-        <Button
-          variant="outline"
-          icon="refresh"
-          disabled={busy !== null}
-          onPress={() => testMailboxConnection()}
-        >
-          {busy === 'testMailbox' ? tr(loc, 'testingBtn') : tr(loc, 'testOnlyBtn')}
-        </Button>
-        <Button
-          variant="ghost"
-          disabled={busy !== null}
-          onPress={() => saveMailboxConfig()}
-        >
-          {busy === 'saveMailbox' ? tr(loc, 'savingBtn') : tr(loc, 'saveOnlyBtn')}
-        </Button>
-        {hasSavedPassword ? (
-          <Button
-            variant="ghost"
-            tone="danger"
-            disabled={busy !== null}
-            onPress={() => clearSavedPassword()}
-          >
-            {tr(loc, 'clearPasswordBtn')}
-          </Button>
         ) : null}
-      </Row>
+
+        <Field label={tr(loc, 'appPasswordLabel')}>
+          <Row gap="xs" align="center">
+            <Box grow>
+              <Input
+                label={tr(loc, 'appPasswordLabel')}
+                labelHidden
+                type="password"
+                placeholder={
+                  hasSavedPassword
+                    ? tr(loc, 'appPasswordPlaceholderSaved')
+                    : tr(loc, 'appPasswordPlaceholderNew')
+                }
+                value={read(mbPasswordAtom)}
+                onChange={(val) => {
+                  set(friendlyErrorAtom, null)
+                  set(mbPasswordAtom, val)
+                }}
+                onSubmit={() => void connectAndSaveMailbox()}
+              />
+            </Box>
+            {hasSavedPassword ? <Badge tone="success">{tr(loc, 'savedBadge')}</Badge> : null}
+          </Row>
+        </Field>
+
+        <Field label={tr(loc, 'mailboxAliasLabel')}>
+          <Input
+            label={tr(loc, 'mailboxAliasLabel')}
+            labelHidden
+            placeholder={tr(loc, 'mailboxAliasPlaceholder')}
+            value={read(mbLabelAtom)}
+            onChange={(val) => {
+              set(mailboxDirtyAtom, true)
+              set(mbLabelAtom, val)
+            }}
+          />
+        </Field>
+
+        <Row gap="xs" wrap>
+          <Button
+            variant="solid"
+            tone="accent"
+            icon="check"
+            disabled={busy !== null}
+            onPress={() => connectAndSaveMailbox()}
+          >
+            {busy === 'connectAndSave'
+              ? tr(loc, 'connectingBtn')
+              : tr(loc, 'connectAndEnableBtn')}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={busy !== null}
+            onPress={() => saveMailboxConfig()}
+          >
+            {busy === 'saveMailbox' ? tr(loc, 'savingBtn') : tr(loc, 'saveOnlyBtn')}
+          </Button>
+        </Row>
+      </Box>
 
       {testResult ? (
         testResult.ok ? (
           <Callout tone="success" title={tr(loc, 'imapVerifiedTitle')}>
-            <Stack gap="xs">
-              <Text size="xs">
-                {tr(loc, 'imapVerifiedSummary', {
-                  latency: testResult.latencyMs,
-                  exists: testResult.exists,
-                  idleText: testResult.idleSupported
-                    ? tr(loc, 'imapIdleReady')
-                    : tr(loc, 'imapPollingFallback')
-                })}
-              </Text>
-              <KeyValue
-                items={[
-                  { label: 'Folder', value: testResult.folder, code: true },
-                  { label: 'UIDVALIDITY', value: testResult.uidValidity, code: true },
-                  { label: 'UIDNEXT', value: testResult.uidNext, code: true }
-                ]}
-              />
-            </Stack>
+            <Text size="xs">
+              {tr(loc, 'imapVerifiedSummary', {
+                latency: testResult.latencyMs,
+                exists: testResult.exists,
+                idleText: testResult.idleSupported
+                  ? tr(loc, 'imapIdleReady')
+                  : tr(loc, 'imapPollingFallback')
+              })}
+            </Text>
           </Callout>
         ) : (
           <Callout tone="danger" title={tr(loc, 'imapFailedTitle')}>
@@ -1836,12 +1766,39 @@ function renderMailboxEditor(snap: PluginSnapshot, busy: string | null, loc: UiL
         )
       ) : null}
 
-      <Collapsible
-        title={tr(loc, 'advancedConnTitle')}
-        open={read(advancedOpenAtom)}
-        onChange={(open) => set(advancedOpenAtom, open)}
-      >
+      <Box border radius="md" padding="md" background="card" gap="sm">
+        <Collapsible
+          title={tr(loc, 'advancedConnTitle')}
+          open={read(advancedOpenAtom)}
+          onChange={(open) => set(advancedOpenAtom, open)}
+        >
         <Stack gap="sm">
+          <Field label={tr(loc, 'proxyUrlLabel')}>
+            <Row gap="xs" align="center">
+              <Box grow>
+                <Input
+                  label={tr(loc, 'proxyUrlShort')}
+                  labelHidden
+                  placeholder={tr(loc, 'proxyUrlPlaceholder')}
+                  value={read(mbProxyUrlAtom)}
+                  onChange={(val) => {
+                    set(mailboxDirtyAtom, true)
+                    set(mbProxyUrlAtom, val)
+                  }}
+                />
+              </Box>
+              <Button
+                size="sm"
+                variant="outline"
+                icon="search"
+                disabled={busy !== null}
+                onPress={() => detectAndFillProxy()}
+              >
+                {tr(loc, 'detectProxyBtn')}
+              </Button>
+            </Row>
+          </Field>
+
           <Field label={tr(loc, 'presetLabel')}>
             <Select
               label={tr(loc, 'presetLabel')}
@@ -1943,32 +1900,6 @@ function renderMailboxEditor(snap: PluginSnapshot, busy: string | null, loc: UiL
             </Box>
           </Row>
 
-          <Field label={tr(loc, 'proxyUrlLabel')}>
-            <Row gap="xs" align="center">
-              <Box grow>
-                <Input
-                  label={tr(loc, 'proxyUrlShort')}
-                  labelHidden
-                  placeholder={tr(loc, 'proxyUrlPlaceholder')}
-                  value={read(mbProxyUrlAtom)}
-                  onChange={(val) => {
-                    set(mailboxDirtyAtom, true)
-                    set(mbProxyUrlAtom, val)
-                  }}
-                />
-              </Box>
-              <Button
-                size="sm"
-                variant="outline"
-                icon="search"
-                disabled={busy !== null}
-                onPress={() => detectAndFillProxy()}
-              >
-                {tr(loc, 'detectProxyBtn')}
-              </Button>
-            </Row>
-          </Field>
-
           <Switch
             label={tr(loc, 'sendImapIdSwitch')}
             checked={read(mbSendImapIdAtom)}
@@ -1993,10 +1924,36 @@ function renderMailboxEditor(snap: PluginSnapshot, busy: string | null, loc: UiL
               set(mbEnabledAtom, c)
             }}
           />
-        </Stack>
-      </Collapsible>
 
-      {renderLanguageCard(loc)}
+          <Separator />
+
+          <Row gap="xs" wrap>
+            <Button
+              size="xs"
+              variant="outline"
+              icon="refresh"
+              disabled={busy !== null}
+              onPress={() => testMailboxConnection()}
+            >
+              {busy === 'testMailbox' ? tr(loc, 'testingBtn') : tr(loc, 'testOnlyBtn')}
+            </Button>
+            {hasSavedPassword ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                tone="danger"
+                disabled={busy !== null}
+                onPress={() => clearSavedPassword()}
+              >
+                {tr(loc, 'clearPasswordBtn')}
+              </Button>
+            ) : null}
+          </Row>
+        </Stack>
+        </Collapsible>
+      </Box>
+
+      {snap.mailboxes.length === 0 ? renderAiSetupHintCard(loc) : null}
     </Stack>
   )
 }
@@ -2009,11 +1966,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
   return (
     <Stack gap="sm">
       <Row justify="between" align="center" gap="xs">
-        <Box grow>
-          <Text size="xs" muted>
-            {tr(loc, 'mailboxesHelpText')}
-          </Text>
-        </Box>
+        <Heading level={2}>{tr(loc, 'sectionMailboxesTitle')}</Heading>
         <Button
           variant="solid"
           tone="accent"
@@ -2040,20 +1993,30 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
             (r) => !r.mailboxId || r.mailboxId === mb.config.id
           ).length
           const boxBorder: true | Tone =
-            mb.phase === 'error' || mb.phase === 'backing_off'
-              ? 'danger'
-              : mb.config.enabled && mb.hasPassword
-                ? 'accent'
-                : true
+            mb.phase === 'error' || mb.phase === 'backing_off' ? 'danger' : true
+
+          const summaryParts: string[] = []
+          if (mb.config.label && mb.config.username && mb.config.label !== mb.config.username) {
+            summaryParts.push(mb.config.username)
+          }
+          summaryParts.push(mb.config.host)
+          if (mb.config.proxyUrl) {
+            const safeProxy = mb.config.proxyUrl.replace(
+              /((?:https?|socks5h?|socks):\/\/)([^/@\s]+)@/gi,
+              '$1***@'
+            )
+            summaryParts.push(`${tr(loc, 'proxyTagPrefix')} ${safeProxy}`)
+          }
+          summaryParts.push(tr(loc, 'mailboxRulesCount', { count: boundRuleCount }))
 
           return (
             <Box
               key={mb.config.id}
               border={boxBorder}
               radius="md"
-              padding="sm"
+              padding="md"
               background={mb.config.enabled ? 'card' : 'muted'}
-              gap="xs"
+              gap="sm"
             >
               <Row justify="between" align="center" gap="xs">
                 <Row gap="xs" align="center" wrap>
@@ -2061,86 +2024,86 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
                     {displayName}
                   </Text>
                   <Badge tone={pm.tone}>{pm.label}</Badge>
+                  {!mb.hasPassword ? (
+                    <Badge tone="warning">{tr(loc, 'missingPasswordBadge')}</Badge>
+                  ) : null}
                 </Row>
-                <Switch
-                  label={tr(loc, 'enableMailboxAria', { name: displayName })}
-                  checked={mb.config.enabled}
-                  disabled={busy !== null || !mb.hasPassword}
-                  onChange={(c) => void toggleSingleMailbox(mb.config.id, c)}
-                />
+                <Row gap="xs" align="center">
+                  {read(confirmDeleteKeyAtom) === `mailbox:${mb.config.id}` ? (
+                    <>
+                      <Button
+                        size="xs"
+                        variant="solid"
+                        tone="danger"
+                        disabled={busy !== null}
+                        onPress={() => {
+                          set(confirmDeleteKeyAtom, null)
+                          void deleteMailboxById(mb.config.id)
+                        }}
+                      >
+                        {tr(loc, 'confirmDeleteBtn')}
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onPress={() => set(confirmDeleteKeyAtom, null)}
+                      >
+                        {tr(loc, 'cancelBtn')}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <IconButton
+                        icon={mb.config.enabled ? 'pause' : 'play'}
+                        label={tr(loc, 'enableMailboxAria', { name: displayName })}
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy !== null || !mb.hasPassword}
+                        onPress={() => void toggleSingleMailbox(mb.config.id, !mb.config.enabled)}
+                      />
+                      <IconButton
+                        icon="refresh"
+                        label={`${tr(loc, 'checkOneBtn')} ${displayName}`}
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy !== null || !mb.hasPassword}
+                        onPress={() => runCheckNow(mb.config.id)}
+                      />
+                      <IconButton
+                        icon="edit"
+                        label={`${tr(loc, 'editBtn')} ${displayName}`}
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy !== null}
+                        onPress={() => openExistingMailboxEditor(mb)}
+                      />
+                      <IconButton
+                        icon="delete"
+                        label={`${tr(loc, 'deleteBtn')} ${displayName}`}
+                        size="xs"
+                        variant="ghost"
+                        tone="danger"
+                        disabled={busy !== null}
+                        onPress={() => set(confirmDeleteKeyAtom, `mailbox:${mb.config.id}`)}
+                      />
+                    </>
+                  )}
+                </Row>
               </Row>
 
-              {mb.config.label && mb.config.username && mb.config.label !== mb.config.username ? (
-                <Text size="xs" muted truncate>
-                  {mb.config.username}
-                </Text>
-              ) : null}
-
-              <Row gap="xs" wrap align="center">
-                <Badge tone="neutral">{`${mb.config.host}:${mb.config.port}/${mb.config.folder}`}</Badge>
-                {mb.config.proxyUrl ? (
-                  <Badge tone="neutral">
-                    {mb.config.proxyUrl.replace(/((?:https?|socks5h?|socks):\/\/)([^/@\s]+)@/gi, '$1***@')}
-                  </Badge>
-                ) : null}
-                {mb.hasPassword ? (
-                  <Badge tone="success">{tr(loc, 'osKeyringBadge')}</Badge>
-                ) : (
-                  <Badge tone="warning">{tr(loc, 'missingPasswordBadge')}</Badge>
-                )}
-                <Badge tone="neutral">{`UID ${mb.cursor.lastUid}`}</Badge>
-                {mb.idleSupported !== null ? (
-                  <Badge tone={mb.idleSupported ? 'success' : 'neutral'}>
-                    {mb.idleSupported ? 'IDLE' : 'Poll'}
-                  </Badge>
-                ) : null}
-                <Badge tone="neutral">
-                  {tr(loc, 'mailboxRulesCount', { count: boundRuleCount })}
-                </Badge>
-              </Row>
+              <Text size="xs" muted truncate>
+                {summaryParts.join(' · ')}
+              </Text>
 
               {mb.lastError ? (
                 <Callout tone="danger" icon="warning">
                   <Text size="xs">{mb.lastError}</Text>
                 </Callout>
               ) : null}
-
-              <Row justify="end" gap="xs">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  icon="refresh"
-                  disabled={busy !== null || !mb.hasPassword}
-                  onPress={() => runCheckNow(mb.config.id)}
-                >
-                  {tr(loc, 'checkOneBtn')}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  icon="edit"
-                  disabled={busy !== null}
-                  onPress={() => openExistingMailboxEditor(mb)}
-                >
-                  {tr(loc, 'editBtn')}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  tone="danger"
-                  icon="delete"
-                  disabled={busy !== null}
-                  onPress={() => deleteMailboxById(mb.config.id)}
-                >
-                  {tr(loc, 'deleteBtn')}
-                </Button>
-              </Row>
             </Box>
           )
         })}
       </Stack>
-
-      {renderLanguageCard(loc)}
     </Stack>
   )
 }
@@ -2180,7 +2143,6 @@ export default function Panel() {
 
   const phaseMeta = getPhaseMeta(snap.phase, loc)
   const enabledRulesCount = snap.rules.filter((r) => r.enabled).length
-  const dedupedCount = snap.tasks.filter((item) => item.status === 'duplicate_skipped').length
   const activeMailboxesCount = snap.mailboxes.filter((m) => m.config.enabled && m.hasPassword).length
   const anyMailboxEnabled = snap.mailboxes.some((m) => m.config.enabled)
   const lastCheckMs = snap.lastCheckAt ? Date.parse(snap.lastCheckAt) : Number.NaN
@@ -2198,11 +2160,7 @@ export default function Panel() {
           })
 
   const heroBorder: true | Tone =
-    snap.phase === 'error' || snap.phase === 'backing_off'
-      ? 'danger'
-      : snap.phase === 'listening'
-        ? 'accent'
-        : true
+    snap.phase === 'error' || snap.phase === 'backing_off' ? 'danger' : true
 
   const mailboxTabLabel =
     snap.mailboxes.length > 0
@@ -2211,7 +2169,7 @@ export default function Panel() {
 
   return (
     <Stack gap="sm">
-      <Box border={heroBorder} radius="lg" padding="sm" background="card" gap="sm">
+      <Box border={heroBorder} radius="lg" padding="md" background="card" gap="sm">
         <Row justify="between" align="center" wrap gap="xs">
           <Row gap="xs" align="center">
             <Image src="assets/icon.png" alt="" size="xs" rounded />
@@ -2232,66 +2190,6 @@ export default function Panel() {
               onChange={(val) => set(localePrefAtom, val as LocalePref)}
             />
           </Row>
-        </Row>
-
-        <Row gap="xs" wrap>
-          <Box grow minWidth={110} border radius="md" padding="sm" background="muted" gap="none">
-            <Text size="xs" muted>
-              {tr(loc, 'kpiTasksLabel')}
-            </Text>
-            <Heading level={2}>{String(snap.tasks.length)}</Heading>
-            <Text size="xs" muted>
-              {tr(loc, 'kpiTasksSub')}
-            </Text>
-          </Box>
-
-          <Box
-            grow
-            minWidth={110}
-            border={snap.activeWorktreeCount > 0 ? 'accent' : true}
-            radius="md"
-            padding="sm"
-            background="muted"
-            gap="none"
-          >
-            <Row justify="between" align="center" gap="xs">
-              <Text size="xs" muted>
-                {tr(loc, 'kpiRunningLabel')}
-              </Text>
-              {snap.activeWorktreeCount > 0 ? (
-                <Badge tone="accent">{tr(loc, 'kpiRunningLive')}</Badge>
-              ) : null}
-            </Row>
-            <Heading level={2}>{String(snap.activeWorktreeCount)}</Heading>
-            <Text size="xs" muted>
-              {tr(loc, 'kpiRunningLimit', { max: snap.totalMaxConcurrent })}
-            </Text>
-          </Box>
-
-          <Box grow minWidth={110} border radius="md" padding="sm" background="muted" gap="none">
-            <Text size="xs" muted>
-              {tr(loc, 'kpiRulesLabel')}
-            </Text>
-            <Heading level={2}>{`${enabledRulesCount}/${snap.rules.length}`}</Heading>
-            <Text size="xs" muted>
-              {tr(loc, 'kpiRulesProjects', { count: snap.projects.length })}
-            </Text>
-          </Box>
-
-          <Box grow minWidth={110} border radius="md" padding="sm" background="muted" gap="none">
-            <Text size="xs" muted>
-              {tr(loc, 'kpiDedupedLabel')}
-            </Text>
-            <Heading level={2}>{String(dedupedCount)}</Heading>
-            <Text size="xs" muted>
-              {snap.mailboxes.length <= 1
-                ? `UID ${snap.mailboxes[0]?.cursor.lastUid ?? 0}`
-                : tr(loc, 'kpiActiveMailboxes', {
-                    active: activeMailboxesCount,
-                    total: snap.mailboxes.length
-                  })}
-            </Text>
-          </Box>
         </Row>
 
         {snap.phase === 'polling' || snap.phase === 'connecting' ? (
@@ -2329,14 +2227,17 @@ export default function Panel() {
           </Toolbar>
 
           <Row gap="xs" align="center">
-            {snap.idleSupported !== null ? (
-              <Badge tone={snap.idleSupported ? 'success' : 'neutral'}>
-                {snap.idleSupported ? 'IDLE' : 'Poll'}
-              </Badge>
-            ) : null}
+            <Text size="xs" muted>
+              {tr(loc, 'heroMetricsSummary', {
+                running: snap.activeWorktreeCount,
+                max: snap.totalMaxConcurrent,
+                enabled: enabledRulesCount,
+                total: snap.rules.length
+              })}
+            </Text>
             {Number.isFinite(lastCheckMs) ? (
               <Text size="xs" muted>
-                <RelativeTime at={lastCheckMs} format="short" muted />
+                · <RelativeTime at={lastCheckMs} format="short" muted />
               </Text>
             ) : null}
           </Row>
@@ -2374,6 +2275,7 @@ export default function Panel() {
         onChange={(val) => {
           set(activeTab, val as TabId)
           set(feedbackAtom, null)
+          set(confirmDeleteKeyAtom, null)
         }}
       >
         <Tab value="tasks" label={tr(loc, 'tabTasks', { count: snap.tasks.length })} icon="zap">

@@ -26,6 +26,21 @@ Verwandelt passende `IMAP`-E-Mails automatisch und dedupliziert in isolierte Orc
 
 ---
 
+## AI-Setup-Prompt (Ein-Klick-Anleitung)
+
+Kopiere den folgenden Prompt in deinen Coding-Agent (**Orca Agent / Claude Code / Codex / Antigravity / Cursor**), um **Mail Trigger** Schritt für Schritt installieren und einrichten zu lassen:
+
+```text
+Hilf mir, das Orca-Plugin Mail Trigger (dengsixue-stack/mail-trigger) zu installieren und einzurichten:
+
+1. Prüfen & installieren: Führe `orca plugin list --json` aus. Falls nicht installiert, starte `orca plugin install dengsixue-stack/mail-trigger --json`. Bei `approval_required` fasse Herausgeber und angeforderte Berechtigungen zusammen und bitte um meine Freigabe, bevor du `--approve <fingerprint>` ausführst.
+2. Projekte & Netzwerk prüfen: Liste meine Repos mit `orca project list --json` auf und prüfe, ob für Gmail/Outlook ein lokaler SOCKS5/HTTP-Proxy nötig ist.
+3. Panel öffnen & einrichten: Öffne das Panel mit `orca plugin open <pluginKey>`. Frage nach meinen E-Mail-Konten (Multi-Postfach möglich), erkläre wo das App-Passwort erstellt wird (Passwörter niemals im Klartext speichern), erinnere bei Bedarf an „Erkennen“ unter den erweiterten Proxy-Einstellungen und hilf bei der ersten Regel (Absender-Allowlist, Zielprojekt, `plan-first`).
+4. Verifizieren: Prüfe nach dem Aktivieren `orca plugin logs <pluginKey>` und `orca plugin list --json`.
+```
+
+---
+
 ## Schnellstart in 3 Schritten
 
 1. **Plugin installieren**: `orca plugin install dengsixue-stack/mail-trigger`

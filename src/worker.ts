@@ -242,7 +242,7 @@ export function createMailTriggerController(
 ): MailTriggerController {
   const tempRootDir = deps.tempRootDir ?? os.tmpdir()
   const backoffMs = deps.backoffMs ?? BACKOFF_SCHEDULE_MS
-  const idleRefreshMs = deps.idleRefreshMs ?? 15 * 60 * 1000
+  const idleRefreshMs = deps.idleRefreshMs ?? 4 * 60 * 1000
   const sleepFn = deps.sleep ?? defaultSleep
   const createImapClient =
     deps.createImapClient ??
@@ -1056,6 +1056,7 @@ export function createMailTriggerController(
 
       const client = createImapClient(rt.config)
       rt.activeIdleClient = client
+      let enteredIdleSuccessfully = false
 
       try {
         rt.phase = 'connecting'
@@ -1073,6 +1074,7 @@ export function createMailTriggerController(
         errorAttempt = 0
 
         if (client.supportsIdle) {
+          enteredIdleSuccessfully = true
           while (!signal.aborted && !stopped && rt.config.enabled) {
             rt.phase = 'listening'
             broadcastState()
@@ -1100,7 +1102,25 @@ export function createMailTriggerController(
         }
       } catch (err) {
         if (signal.aborted || stopped || !rt.config.enabled) break
-        const message = err instanceof Error ? err.message : String(err)
+        const message = sanitizeProxyString(err instanceof Error ? err.message : String(err))
+        const lowerMsg = message.toLowerCase()
+        const isIdleDisconnect =
+          enteredIdleSuccessfully &&
+          (lowerMsg.includes('closed by peer') ||
+            lowerMsg.includes('econnreset') ||
+            lowerMsg.includes('epipe') ||
+            lowerMsg.includes('bye'))
+        if (isIdleDisconnect && errorAttempt === 0) {
+          // 服务端或 NAT 空闲超时断开长连接：静默快速重连，避免面板误报红色同步异常
+          errorAttempt = 1
+          rt.lastError = null
+          rt.phase = 'connecting'
+          broadcastState()
+          await client.close().catch(() => client.destroy())
+          rt.activeIdleClient = null
+          await sleepFn(1_000, signal)
+          continue
+        }
         rt.lastError = message
         const delayMs = backoffMs[Math.min(errorAttempt, backoffMs.length - 1)] ?? 30_000
         errorAttempt += 1

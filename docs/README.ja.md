@@ -26,6 +26,21 @@
 
 ---
 
+## AI ワンクリック導入プロンプト
+
+以下のプロンプトをコーディングエージェント（**Orca Agent / Claude Code / Codex / Antigravity / Cursor**）に貼り付けると、インストールからプロキシ確認・ルール作成まで対話的に案内します：
+
+```text
+Orca の Mail Trigger プラグイン（dengsixue-stack/mail-trigger）をインストールして設定してください：
+
+1. 確認とインストール：`orca plugin list --json` で導入状況を確認し、未導入なら `orca plugin install dengsixue-stack/mail-trigger --json` を実行してください。`approval_required` が返された場合は、発行元と要求権限を私に説明して承認を得てから `--approve <fingerprint>` 付きで再実行してください。
+2. プロジェクトとネットワーク確認：`orca project list --json` で利用可能な Orca リポジトリ一覧を取得し、利用予定のメールボックス（複数対応）および Gmail/Outlook 向けのローカルプロキシ要否を確認してください。
+3. パネル起動と設定案内：`orca plugin open <pluginKey>` で Mail Trigger パネルを開き、アプリパスワード／認証コードの取得手順（パスワードは平文ファイルに保存せずパネルのみに入力）を案内してください。プロキシ環境では詳細設定の「システム検出」を促し、送信者許可リスト・対象プロジェクト・`plan-first` モードの初回ルール設計を手伝ってください。
+4. 動作確認：接続を有効化した後、`orca plugin logs <pluginKey>` と稼働状態を確認してください。
+```
+
+---
+
 ## 3 ステップ クイックスタート
 
 1. **プラグインをインストール**: `orca plugin install dengsixue-stack/mail-trigger`

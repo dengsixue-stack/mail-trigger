@@ -72,9 +72,11 @@ test('unconfigured panel shows setup CTA and switches cleanly to Mailbox tab', a
     assert.deepEqual(view.warnings, [])
     assert.deepEqual(view.refusals, [])
     assert.ok(view.find({ text: /尚未配置 IMAP 邮箱/ }))
+    assert.ok(view.find({ text: /让 AI 助手帮你配置/ }))
 
     await view.press({ text: '去配置邮箱' })
     assert.ok(view.find({ label: '邮箱地址' }))
+    assert.ok(view.find({ text: /让 AI 助手帮你配置/ }))
   } finally {
     await view.unmount()
   }
@@ -271,7 +273,8 @@ test('mailbox tab auto-detects provider, runs DNS discovery, and connects/saves 
     assert.equal(connectPayloads[0].enableOnSuccess, true)
     assert.ok(view.find({ text: /IMAP 连接测试成功/ }))
 
-    // 5. 单独测试与仅保存仍正常工作
+    // 5. 单独测试（收纳在高级区）与仅保存仍正常工作
+    await view.toggle({ label: /高级连接参数/ })
     await view.press({ text: '仅测试连接' })
     await view.settled()
     assert.ok(view.find({ text: /IMAP 连接测试成功/ }))
@@ -393,34 +396,34 @@ test('language selector switches panel copy cleanly across multiple languages', 
     persisted: { plugin: { 'mail-trigger.tab': 'tasks', 'mail-trigger.locale': 'auto' } }
   })
   try {
-    assert.ok(view.find({ text: /累计触发/ }))
+    assert.ok(view.find({ text: /任务 \(2\)/ }))
     await view.press({ text: /已跳过 \(1\)/ })
     assert.ok(view.find({ text: /Re: \[Prod\] Checkout 500 ISSUE-88/ }))
 
     await view.select({ label: '界面语言' }, 'en')
     assert.equal(view.persisted.plugin['mail-trigger.locale'], 'en')
     assert.ok(view.find({ text: /Listening \(IDLE\)/ }))
-    assert.ok(view.find({ text: /Tasks/ }))
+    assert.ok(view.find({ text: /Tasks \(2\)/ }))
 
     await view.select({ label: 'UI Language' }, 'ja')
     assert.equal(view.persisted.plugin['mail-trigger.locale'], 'ja')
     assert.ok(view.find({ text: /監視中 \(IDLE\)/ }))
-    assert.ok(view.find({ text: /累計タスク/ }))
+    assert.ok(view.find({ text: /タスク \(2\)/ }))
 
     await view.select({ label: '表示言語' }, 'ko')
     assert.equal(view.persisted.plugin['mail-trigger.locale'], 'ko')
     assert.ok(view.find({ text: /실시간 대기 중 \(IDLE\)/ }))
-    assert.ok(view.find({ text: /전체 작업/ }))
+    assert.ok(view.find({ text: /작업 \(2\)/ }))
 
     await view.select({ label: 'UI 언어' }, 'zh-TW')
     assert.equal(view.persisted.plugin['mail-trigger.locale'], 'zh-TW')
     assert.ok(view.find({ text: /即時監聽中 \(IDLE\)/ }))
-    assert.ok(view.find({ text: /累計觸發/ }))
+    assert.ok(view.find({ text: /任務 \(2\)/ }))
 
     await view.select({ label: '介面語言' }, 'de')
     assert.equal(view.persisted.plugin['mail-trigger.locale'], 'de')
     assert.ok(view.find({ text: /Aktiv \(IDLE\)/ }))
-    assert.ok(view.find({ text: /Aufgaben/ }))
+    assert.ok(view.find({ text: /Regeln \(0\)/ }))
 
     await view.select({ label: 'Sprache' }, 'zh-CN')
     assert.equal(view.persisted.plugin['mail-trigger.locale'], 'zh-CN')
@@ -500,7 +503,7 @@ test('multi-mailbox list toggles, deletes, opens add-mailbox form, and binds rul
     assert.ok(view.find({ text: /GitHub 个人邮/ }))
     assert.ok(view.find({ text: /2\/2 个邮箱运行中/ }))
 
-    await view.toggle({ label: '启用邮箱 GitHub 个人邮' })
+    await view.press({ label: '启用邮箱 GitHub 个人邮' })
     assert.deepEqual(toggleCalls, [{ id: 'mb-gh', enabled: false }])
 
     await view.press({ text: '添加邮箱' })
@@ -518,7 +521,7 @@ test('multi-mailbox list toggles, deletes, opens add-mailbox form, and binds rul
 
     assert.equal(savedRules.length, 1)
     assert.equal(savedRules[0].mailboxId, 'mb-gh')
-    assert.ok(view.find({ text: 'GitHub 个人邮' }))
+    assert.ok(view.find({ text: /GitHub 个人邮/ }))
     assert.deepEqual(view.errors, [])
     assert.deepEqual(view.warnings, [])
   } finally {
