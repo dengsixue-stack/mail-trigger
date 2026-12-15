@@ -525,3 +525,57 @@ test('multi-mailbox list toggles, deletes, opens add-mailbox form, and binds rul
     await view.unmount()
   }
 })
+
+test('mailbox editor detects system proxy and saves proxyUrl', async () => {
+  let snap = makeSnapshot()
+  const connectPayloads: Array<{ mailbox: MailboxConfig }> = []
+
+  const host = mockHost({
+    requests: {
+      'state.get': () => snap,
+      'proxy.detect': () => ({ proxyUrl: 'socks5://127.0.0.1:7897', source: 'macos' as const }),
+      'mailbox.connectAndSave': (input: { mailbox: MailboxConfig }) => {
+        connectPayloads.push(input)
+        snap = makeSnapshot({
+          phase: 'listening',
+          mailboxes: [makeMailboxSnapshot(input.mailbox, { phase: 'listening', hasPassword: true })]
+        })
+        return {
+          ok: true,
+          test: {
+            ok: true,
+            folder: 'INBOX',
+            uidValidity: 1,
+            uidNext: 2,
+            exists: 1,
+            idleSupported: true,
+            latencyMs: 12,
+            error: null
+          },
+          snapshot: snap,
+          friendlyError: null
+        }
+      }
+    }
+  })
+
+  const view = await mount(panel, {
+    host,
+    locale: 'zh-CN',
+    persisted: { plugin: { 'mail-trigger.tab': 'mailbox' } }
+  })
+  try {
+    await view.type({ label: '邮箱地址' }, 'dengsixue@gmail.com', { replace: true })
+    await view.type({ label: '应用专用密码 / 授权码' }, 'app-pass', { replace: true })
+    await view.toggle({ label: /高级连接参数/ })
+    await view.press({ text: '识别系统代理' })
+    assert.equal(view.valueOf({ label: '代理地址' }), 'socks5://127.0.0.1:7897')
+
+    await view.press({ text: '验证并保存启用' })
+    assert.equal(connectPayloads.length, 1)
+    assert.equal(connectPayloads[0].mailbox.proxyUrl, 'socks5://127.0.0.1:7897')
+    assert.deepEqual(view.errors, [])
+  } finally {
+    await view.unmount()
+  }
+})

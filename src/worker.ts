@@ -13,6 +13,7 @@ import { discoverMailboxByEmail } from './discover.ts'
 import { getProviderHint, resolveLocale, tr, type UiLocale } from './i18n.ts'
 import { ImapClient } from './imap.ts'
 import type { ImapExamineResult, ImapIdleResult } from './imap.ts'
+import { detectSystemProxy, sanitizeProxyString } from './proxy.ts'
 import './protocol.ts'
 import type {
   CheckNowResult,
@@ -123,7 +124,8 @@ export function createDefaultMailbox(id?: string): MailboxConfig {
     pollIntervalSec: 60,
     maxConcurrent: 3,
     sendImapId: true,
-    allowSelfSignedCert: false
+    allowSelfSignedCert: false,
+    proxyUrl: ''
   }
 }
 
@@ -143,7 +145,8 @@ function normalizeMailboxConfig(raw: Partial<MailboxConfig>): MailboxConfig {
     pollIntervalSec: Math.min(3600, Math.max(10, Math.round(Number(raw.pollIntervalSec) || 60))),
     maxConcurrent: Math.min(20, Math.max(1, Math.round(Number(raw.maxConcurrent) || 3))),
     sendImapId: raw.sendImapId === undefined ? true : Boolean(raw.sendImapId),
-    allowSelfSignedCert: Boolean(raw.allowSelfSignedCert)
+    allowSelfSignedCert: Boolean(raw.allowSelfSignedCert),
+    proxyUrl: String(raw.proxyUrl ?? '').trim()
   }
 }
 
@@ -248,7 +251,8 @@ export function createMailTriggerController(
         host: cfg.host,
         port: cfg.port,
         tlsMode: cfg.tlsMode,
-        allowSelfSignedCert: cfg.allowSelfSignedCert
+        allowSelfSignedCert: cfg.allowSelfSignedCert,
+        proxyUrl: cfg.proxyUrl
       }))
 
   let mailboxes: MailboxRuntime[] = []
@@ -1182,6 +1186,7 @@ export function createMailTriggerController(
         error: null
       }
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err)
       return {
         ok: false,
         folder: candidate.folder,
@@ -1190,7 +1195,7 @@ export function createMailTriggerController(
         exists: 0,
         idleSupported: false,
         latencyMs: Date.now() - started,
-        error: err instanceof Error ? err.message : String(err)
+        error: sanitizeProxyString(rawMsg)
       }
     } finally {
       await client.close().catch(() => client.destroy())
@@ -1202,7 +1207,8 @@ export function createMailTriggerController(
     presetId: ProviderPresetId,
     locale: UiLocale = 'zh-CN'
   ): string {
-    const lower = rawError.toLowerCase()
+    const cleanRaw = sanitizeProxyString(rawError)
+    const lower = cleanRaw.toLowerCase()
     if (lower.includes('unsafe login')) {
       return tr(locale, 'errUnsafeLogin')
     }
@@ -1216,19 +1222,19 @@ export function createMailTriggerController(
     ) {
       const hint = getProviderHint(presetId, locale)
       return hint
-        ? tr(locale, 'errAuthWithHint', { hint, raw: rawError })
-        : tr(locale, 'errAuthGeneric', { raw: rawError })
+        ? tr(locale, 'errAuthWithHint', { hint, raw: cleanRaw })
+        : tr(locale, 'errAuthGeneric', { raw: cleanRaw })
     }
     if (lower.includes('enotfound') || lower.includes('eai_again')) {
-      return tr(locale, 'errHostNotFound', { raw: rawError })
+      return tr(locale, 'errHostNotFound', { raw: cleanRaw })
     }
     if (lower.includes('timed out') || lower.includes('etimedout') || lower.includes('econnrefused')) {
-      return tr(locale, 'errConnTimeout', { raw: rawError })
+      return tr(locale, 'errConnTimeout', { raw: cleanRaw })
     }
     if (lower.includes('cert') || lower.includes('tls') || lower.includes('ssl')) {
-      return tr(locale, 'errTlsFailed', { raw: rawError })
+      return tr(locale, 'errTlsFailed', { raw: cleanRaw })
     }
-    return rawError || tr(locale, 'errGenericConnect')
+    return cleanRaw || tr(locale, 'errGenericConnect')
   }
 
   /** 新增或更新指定邮箱配置、凭据及游标重置 */
@@ -1286,6 +1292,10 @@ export function createMailTriggerController(
 
     orca.panels.handle('mailbox.discover', async (input) => {
       return await discoverMailboxByEmail(input.email)
+    })
+
+    orca.panels.handle('proxy.detect', async () => {
+      return await detectSystemProxy()
     })
 
     orca.panels.handle('mailbox.save', async (input) => {

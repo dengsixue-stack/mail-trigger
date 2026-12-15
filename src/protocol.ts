@@ -2,6 +2,7 @@
  * 面板与后台 Worker 之间的强类型 RPC 契约
  */
 import type { UiLocale } from './i18n.ts'
+import type { SystemProxyDetection } from './proxy.ts'
 import type {
   ImapTestResult,
   MailboxConfig,
@@ -42,6 +43,10 @@ declare module 'orca' {
     'mailbox.discover': {
       input: { email: string }
       output: MailboxDiscoveryResult
+    }
+    /** 探测当前系统或环境变量中的可用代理服务器 */
+    'proxy.detect': {
+      output: SystemProxyDetection
     }
     /** 保存邮箱配置及可选密码（密码仅写入系统钥匙串 orca.secrets） */
     'mailbox.save': {

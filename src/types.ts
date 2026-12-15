@@ -350,6 +350,8 @@ export type MailboxConfig = {
   maxConcurrent: number
   sendImapId: boolean
   allowSelfSignedCert: boolean
+  /** 可选代理地址（如 socks5://127.0.0.1:7897 或 http://127.0.0.1:7897） */
+  proxyUrl?: string
 }
 
 /** 单条邮件路由规则 */

@@ -329,7 +329,8 @@ export default defineCheck({
           pollIntervalSec: 60,
           maxConcurrent: 2,
           sendImapId: true,
-          allowSelfSignedCert: false
+          allowSelfSignedCert: false,
+          proxyUrl: 'socks5://127.0.0.1:7897'
         }
       ],
       'rules.list': [

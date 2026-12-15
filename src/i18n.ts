@@ -341,7 +341,13 @@ const zhCN = {
   checkOneBtn: '检查',
   mailboxRulesCount: '{count} 条规则',
   missingPasswordBadge: '未保存密码',
-  msgMailboxDeleted: '已移除邮箱及其钥匙串密码。'
+  msgMailboxDeleted: '已移除邮箱及其钥匙串密码。',
+  proxyUrlLabel: '代理服务器地址（可选，支持 SOCKS5 / HTTP）',
+  proxyUrlShort: '代理地址',
+  proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 或 http://127.0.0.1:7897',
+  detectProxyBtn: '识别系统代理',
+  msgProxyDetected: '已自动填入系统代理：{url}',
+  msgNoSystemProxy: '未检测到系统代理或环境变量代理，可手动输入后测试。'
 } as const
 
 export type MessageKey = keyof typeof zhCN
@@ -594,7 +600,13 @@ const zhTW: MessageCatalog = {
   checkOneBtn: '檢查',
   mailboxRulesCount: '{count} 條規則',
   missingPasswordBadge: '未儲存密碼',
-  msgMailboxDeleted: '已移除信箱及其鑰匙圈密碼。'
+  msgMailboxDeleted: '已移除信箱及其鑰匙圈密碼。',
+  proxyUrlLabel: '代理伺服器位址（可選，支援 SOCKS5 / HTTP）',
+  proxyUrlShort: '代理位址',
+  proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 或 http://127.0.0.1:7897',
+  detectProxyBtn: '偵測系統代理',
+  msgProxyDetected: '已自動填入系統代理：{url}',
+  msgNoSystemProxy: '未偵測到系統代理或環境變數代理，可手動輸入後測試。'
 }
 
 const en: MessageCatalog = {
@@ -844,7 +856,13 @@ const en: MessageCatalog = {
   checkOneBtn: 'Check',
   mailboxRulesCount: '{count} rules',
   missingPasswordBadge: 'Password needed',
-  msgMailboxDeleted: 'Mailbox and its keyring secret removed.'
+  msgMailboxDeleted: 'Mailbox and its keyring secret removed.',
+  proxyUrlLabel: 'Proxy Server URL (Optional, SOCKS5 / HTTP)',
+  proxyUrlShort: 'Proxy URL',
+  proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 or http://127.0.0.1:7897',
+  detectProxyBtn: 'Detect Proxy',
+  msgProxyDetected: 'Detected system proxy: {url}',
+  msgNoSystemProxy: 'No system or environment proxy detected.'
 }
 
 const ja: MessageCatalog = {
@@ -1094,7 +1112,13 @@ const ja: MessageCatalog = {
   checkOneBtn: '確認',
   mailboxRulesCount: '{count} 件のルール',
   missingPasswordBadge: 'パスワード未設定',
-  msgMailboxDeleted: 'メールボックスとキーチェーンの認証情報を削除しました。'
+  msgMailboxDeleted: 'メールボックスとキーチェーンの認証情報を削除しました。',
+  proxyUrlLabel: 'プロキシ URL（任意・SOCKS5 / HTTP）',
+  proxyUrlShort: 'プロキシ URL',
+  proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 または http://127.0.0.1:7897',
+  detectProxyBtn: 'システム検出',
+  msgProxyDetected: 'システムプロキシを自動設定しました：{url}',
+  msgNoSystemProxy: 'システムまたは環境変数のプロキシが見つかりませんでした。'
 }
 
 const ko: MessageCatalog = {
@@ -1344,7 +1368,13 @@ const ko: MessageCatalog = {
   checkOneBtn: '확인',
   mailboxRulesCount: '규칙 {count}개',
   missingPasswordBadge: '비밀번호 필요',
-  msgMailboxDeleted: '메일함과 키체인 비밀번호를 삭제했습니다.'
+  msgMailboxDeleted: '메일함과 키체인 비밀번호를 삭제했습니다.',
+  proxyUrlLabel: '프록시 서버 URL (선택, SOCKS5 / HTTP)',
+  proxyUrlShort: '프록시 URL',
+  proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 또는 http://127.0.0.1:7897',
+  detectProxyBtn: '시스템 감지',
+  msgProxyDetected: '시스템 프록시를 자동 입력했습니다: {url}',
+  msgNoSystemProxy: '시스템 또는 환경 변수 프록시가 감지되지 않았습니다.'
 }
 
 const de: MessageCatalog = {
@@ -1588,7 +1618,13 @@ const de: MessageCatalog = {
   checkOneBtn: 'Prüfen',
   mailboxRulesCount: '{count} Regeln',
   missingPasswordBadge: 'Passwort fehlt',
-  msgMailboxDeleted: 'Postfach und Schlüsselbund-Geheimnis entfernt.'
+  msgMailboxDeleted: 'Postfach und Schlüsselbund-Geheimnis entfernt.',
+  proxyUrlLabel: 'Proxy-URL (optional, SOCKS5 / HTTP)',
+  proxyUrlShort: 'Proxy-URL',
+  proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 oder http://127.0.0.1:7897',
+  detectProxyBtn: 'Erkennen',
+  msgProxyDetected: 'System-Proxy erkannt: {url}',
+  msgNoSystemProxy: 'Kein System- oder Umgebungs-Proxy gefunden.'
 }
 
 const fr: MessageCatalog = {
@@ -1830,7 +1866,13 @@ const fr: MessageCatalog = {
   checkOneBtn: 'Vérifier',
   mailboxRulesCount: '{count} règles',
   missingPasswordBadge: 'Mot de passe requis',
-  msgMailboxDeleted: 'Boîte et mot de passe du trousseau supprimés.'
+  msgMailboxDeleted: 'Boîte et mot de passe du trousseau supprimés.',
+  proxyUrlLabel: 'URL du proxy (optionnel, SOCKS5 / HTTP)',
+  proxyUrlShort: 'URL du proxy',
+  proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 ou http://127.0.0.1:7897',
+  detectProxyBtn: 'Détecter',
+  msgProxyDetected: 'Proxy système détecté : {url}',
+  msgNoSystemProxy: 'Aucun proxy système détecté.'
 }
 
 const es: MessageCatalog = {
@@ -2072,7 +2114,13 @@ const es: MessageCatalog = {
   checkOneBtn: 'Revisar',
   mailboxRulesCount: '{count} reglas',
   missingPasswordBadge: 'Falta contraseña',
-  msgMailboxDeleted: 'Buzón y secreto del llavero eliminados.'
+  msgMailboxDeleted: 'Buzón y secreto del llavero eliminados.',
+  proxyUrlLabel: 'URL del proxy (opcional, SOCKS5 / HTTP)',
+  proxyUrlShort: 'URL del proxy',
+  proxyUrlPlaceholder: 'socks5://127.0.0.1:7897 o http://127.0.0.1:7897',
+  detectProxyBtn: 'Detectar',
+  msgProxyDetected: 'Proxy del sistema detectado: {url}',
+  msgNoSystemProxy: 'No se detectó ningún proxy del sistema.'
 }
 
 export const MESSAGES: Record<UiLocale, MessageCatalog> = {

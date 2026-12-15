@@ -111,6 +111,7 @@ const mbPollSecAtom = atom('60')
 const mbMaxConcurrentAtom = atom('3')
 const mbSendImapIdAtom = atom(true)
 const mbAllowSelfSignedAtom = atom(false)
+const mbProxyUrlAtom = atom('')
 const testResultAtom = atom<ImapTestResult | null>(null)
 const discoveryAtom = atom<MailboxDiscoveryResult | null>(null)
 const advancedOpenAtom = atom(false)
@@ -175,7 +176,8 @@ function createEmptyMailboxConfig(): MailboxConfig {
     pollIntervalSec: 60,
     maxConcurrent: 3,
     sendImapId: true,
-    allowSelfSignedCert: false
+    allowSelfSignedCert: false,
+    proxyUrl: ''
   }
 }
 
@@ -194,6 +196,7 @@ function seedMailboxDraft(mb: MailboxConfig, hasPassword: boolean): void {
   set(mbMaxConcurrentAtom, String(mb.maxConcurrent))
   set(mbSendImapIdAtom, mb.sendImapId)
   set(mbAllowSelfSignedAtom, mb.allowSelfSignedCert)
+  set(mbProxyUrlAtom, mb.proxyUrl ?? '')
 }
 
 function openNewMailboxEditor(): void {
@@ -259,7 +262,8 @@ function collectMailboxFromDraft(): MailboxConfig {
     pollIntervalSec: parseInt(read(mbPollSecAtom), 10) || 60,
     maxConcurrent: parseInt(read(mbMaxConcurrentAtom), 10) || 3,
     sendImapId: read(mbSendImapIdAtom),
-    allowSelfSignedCert: read(mbAllowSelfSignedAtom)
+    allowSelfSignedCert: read(mbAllowSelfSignedAtom),
+    proxyUrl: read(mbProxyUrlAtom).trim()
   }
 }
 
@@ -489,6 +493,33 @@ async function discoverMailboxSettings(emailArg?: string): Promise<MailboxDiscov
   } catch (err) {
     set(feedbackAtom, { tone: 'danger', text: formatError(err) })
     return null
+  } finally {
+    set(busyAtom, null)
+  }
+}
+
+async function detectAndFillProxy(): Promise<void> {
+  const loc = currentLocale()
+  set(busyAtom, 'detectProxy')
+  set(feedbackAtom, null)
+  try {
+    const res = await plugin.request('proxy.detect')
+    if (res.proxyUrl) {
+      set(mailboxDirtyAtom, true)
+      set(mbProxyUrlAtom, res.proxyUrl)
+      set(friendlyErrorAtom, null)
+      set(feedbackAtom, {
+        tone: 'success',
+        text: tr(loc, 'msgProxyDetected', { url: res.proxyUrl })
+      })
+    } else {
+      set(feedbackAtom, {
+        tone: 'warning',
+        text: tr(loc, 'msgNoSystemProxy')
+      })
+    }
+  } catch (err) {
+    set(feedbackAtom, { tone: 'danger', text: formatError(err) })
   } finally {
     set(busyAtom, null)
   }
@@ -1912,6 +1943,32 @@ function renderMailboxEditor(snap: PluginSnapshot, busy: string | null, loc: UiL
             </Box>
           </Row>
 
+          <Field label={tr(loc, 'proxyUrlLabel')}>
+            <Row gap="xs" align="center">
+              <Box grow>
+                <Input
+                  label={tr(loc, 'proxyUrlShort')}
+                  labelHidden
+                  placeholder={tr(loc, 'proxyUrlPlaceholder')}
+                  value={read(mbProxyUrlAtom)}
+                  onChange={(val) => {
+                    set(mailboxDirtyAtom, true)
+                    set(mbProxyUrlAtom, val)
+                  }}
+                />
+              </Box>
+              <Button
+                size="sm"
+                variant="outline"
+                icon="search"
+                disabled={busy !== null}
+                onPress={() => detectAndFillProxy()}
+              >
+                {tr(loc, 'detectProxyBtn')}
+              </Button>
+            </Row>
+          </Field>
+
           <Switch
             label={tr(loc, 'sendImapIdSwitch')}
             checked={read(mbSendImapIdAtom)}
@@ -2021,6 +2078,11 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
 
               <Row gap="xs" wrap align="center">
                 <Badge tone="neutral">{`${mb.config.host}:${mb.config.port}/${mb.config.folder}`}</Badge>
+                {mb.config.proxyUrl ? (
+                  <Badge tone="neutral">
+                    {mb.config.proxyUrl.replace(/((?:https?|socks5h?|socks):\/\/)([^/@\s]+)@/gi, '$1***@')}
+                  </Badge>
+                ) : null}
                 {mb.hasPassword ? (
                   <Badge tone="success">{tr(loc, 'osKeyringBadge')}</Badge>
                 ) : (

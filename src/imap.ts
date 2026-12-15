@@ -7,6 +7,7 @@
 import net from 'node:net'
 import tls from 'node:tls'
 import { bytesToBinaryString, parseEmail, parseEmailHeader } from './mime.ts'
+import { connectViaProxy, sanitizeProxyString } from './proxy.ts'
 import type { ParsedEmail, ParsedEmailHeader, TlsMode } from './types.ts'
 
 export type ImapConnectOptions = {
@@ -14,6 +15,7 @@ export type ImapConnectOptions = {
   port: number
   tlsMode: TlsMode
   allowSelfSignedCert?: boolean
+  proxyUrl?: string
   connectTimeoutMs?: number
   commandTimeoutMs?: number
 }
@@ -108,110 +110,139 @@ export class ImapClient {
     return this.capabilities.has('IDLE')
   }
 
-  /** 建立底层 Socket 连接并完成 TLS/STARTTLS 握手 */
+  /** 建立底层 Socket 连接（直连或经由 SOCKS5/HTTP 代理）并完成 TLS/STARTTLS 握手 */
   async connect(): Promise<void> {
     if (this.socket) throw new Error('IMAP socket is already open')
 
-    const { host, port, tlsMode, allowSelfSignedCert } = this.options
+    const { host, port, tlsMode, allowSelfSignedCert, proxyUrl } = this.options
     const rejectUnauthorized = !allowSelfSignedCert
+    const trimmedProxy = (proxyUrl ?? '').trim()
 
     if (tlsMode === 'tls') {
-      this.socket = await new Promise<tls.TLSSocket>((resolve, reject) => {
-        let settled = false
-        const timer = setTimeout(() => {
-          if (settled) return
-          settled = true
-          sock.destroy()
-          reject(new Error(`IMAP TLS connection timed out after ${this.connectTimeoutMs}ms`))
-        }, this.connectTimeoutMs)
+      if (trimmedProxy) {
+        const tunnelSocket = await connectViaProxy({
+          proxyUrl: trimmedProxy,
+          targetHost: host,
+          targetPort: port,
+          timeoutMs: this.connectTimeoutMs,
+          allowSelfSignedCert
+        })
+        this.socket = await this.upgradeSocketToTls(tunnelSocket, host, rejectUnauthorized)
+      } else {
+        this.socket = await new Promise<tls.TLSSocket>((resolve, reject) => {
+          let settled = false
+          const timer = setTimeout(() => {
+            if (settled) return
+            settled = true
+            sock.destroy()
+            reject(new Error(`IMAP TLS connection timed out after ${this.connectTimeoutMs}ms`))
+          }, this.connectTimeoutMs)
 
-        const sock = tls.connect(
-          { host, port, servername: host, rejectUnauthorized },
-          () => {
+          const sock = tls.connect(
+            { host, port, servername: host, rejectUnauthorized },
+            () => {
+              if (settled) return
+              settled = true
+              clearTimeout(timer)
+              resolve(sock)
+            }
+          )
+          sock.once('error', (err) => {
             if (settled) return
             settled = true
             clearTimeout(timer)
-            resolve(sock)
-          }
-        )
-        sock.once('error', (err) => {
-          if (settled) return
-          settled = true
-          clearTimeout(timer)
-          reject(err)
+            reject(err)
+          })
         })
-      })
+      }
       this.attachSocketListeners(this.socket)
       const greeting = await this.readNextFrame(this.connectTimeoutMs)
       this.inspectGreetingAndCaps(greeting)
       return
     }
 
-    const tcpSocket = await new Promise<net.Socket>((resolve, reject) => {
-      let settled = false
-      const timer = setTimeout(() => {
-        if (settled) return
-        settled = true
-        sock.destroy()
-        reject(new Error(`IMAP TCP connection timed out after ${this.connectTimeoutMs}ms`))
-      }, this.connectTimeoutMs)
+    const tcpSocket: net.Socket | tls.TLSSocket = trimmedProxy
+      ? await connectViaProxy({
+          proxyUrl: trimmedProxy,
+          targetHost: host,
+          targetPort: port,
+          timeoutMs: this.connectTimeoutMs,
+          allowSelfSignedCert
+        })
+      : await new Promise<net.Socket>((resolve, reject) => {
+          let settled = false
+          const timer = setTimeout(() => {
+            if (settled) return
+            settled = true
+            sock.destroy()
+            reject(new Error(`IMAP TCP connection timed out after ${this.connectTimeoutMs}ms`))
+          }, this.connectTimeoutMs)
 
-      const sock = net.connect({ host, port }, () => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        resolve(sock)
-      })
-      sock.once('error', (err) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        reject(err)
-      })
-    })
+          const sock = net.connect({ host, port }, () => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            resolve(sock)
+          })
+          sock.once('error', (err) => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            reject(err)
+          })
+        })
 
     this.socket = tcpSocket
     this.attachSocketListeners(tcpSocket)
+    tcpSocket.resume()
     const greeting = await this.readNextFrame(this.connectTimeoutMs)
     this.inspectGreetingAndCaps(greeting)
 
     if (tlsMode === 'starttls') {
       await this.runCommand('STARTTLS')
       this.detachSocketListeners(tcpSocket)
-      const upgraded = await new Promise<tls.TLSSocket>((resolve, reject) => {
-        let settled = false
-        const timer = setTimeout(() => {
-          if (settled) return
-          settled = true
-          tlsSock.destroy()
-          reject(new Error('IMAP STARTTLS handshake timed out'))
-        }, this.connectTimeoutMs)
-
-        const tlsSock = tls.connect(
-          {
-            socket: tcpSocket,
-            servername: host,
-            rejectUnauthorized
-          },
-          () => {
-            if (settled) return
-            settled = true
-            clearTimeout(timer)
-            resolve(tlsSock)
-          }
-        )
-        tlsSock.once('error', (err) => {
-          if (settled) return
-          settled = true
-          clearTimeout(timer)
-          reject(err)
-        })
-      })
+      const upgraded = await this.upgradeSocketToTls(tcpSocket, host, rejectUnauthorized)
       this.socket = upgraded
       this.attachSocketListeners(upgraded)
       this.capabilities.clear()
       await this.refreshCapabilities()
     }
+  }
+
+  private async upgradeSocketToTls(
+    baseSocket: net.Socket | tls.TLSSocket,
+    host: string,
+    rejectUnauthorized: boolean
+  ): Promise<tls.TLSSocket> {
+    return await new Promise<tls.TLSSocket>((resolve, reject) => {
+      let settled = false
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        tlsSock.destroy()
+        reject(new Error('IMAP STARTTLS handshake timed out'))
+      }, this.connectTimeoutMs)
+
+      const tlsSock = tls.connect(
+        {
+          socket: baseSocket,
+          servername: host,
+          rejectUnauthorized
+        },
+        () => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          resolve(tlsSock)
+        }
+      )
+      tlsSock.once('error', (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(new Error(sanitizeProxyString(err.message)))
+      })
+    })
   }
 
   /** 执行 LOGIN，按需发送 RFC 2971 ID，并刷新服务端 CAPABILITY */
@@ -235,7 +266,7 @@ export class ImapClient {
       // 网易 163/126/QQ 等要求登录后提交客户端 ID 才允许 EXAMINE/SELECT；不支持的服务器返回 NO/BAD 时忽略即可
       try {
         await this.runCommand(
-          'ID ("name" "orca-mail-trigger" "version" "0.3.0" "vendor" "Orca")'
+          'ID ("name" "orca-mail-trigger" "version" "0.3.1" "vendor" "Orca")'
         )
       } catch {
         // 某些服务器不支持 RFC 2971 ID，不影响后续读取

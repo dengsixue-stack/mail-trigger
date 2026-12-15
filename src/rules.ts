@@ -2,6 +2,7 @@
  * 邮件触发规则校验、路由匹配、去重键计算与安全 Prompt 构造
  */
 import { tr, type UiLocale } from './i18n.ts'
+import { parseProxyUrl } from './proxy.ts'
 import type { MailboxConfig, ParsedEmail, ParsedEmailHeader, TriggerRule } from './types.ts'
 
 const MAX_EMAIL_BODY_CHARS = 16_000
@@ -22,6 +23,14 @@ export function validateMailbox(config: MailboxConfig): { ok: boolean; errors: s
   }
   if (!Number.isInteger(config.maxConcurrent) || config.maxConcurrent < 1 || config.maxConcurrent > 20) {
     errors.push('Max concurrent workspaces must be between 1 and 20')
+  }
+  const proxyRaw = (config.proxyUrl ?? '').trim()
+  if (proxyRaw) {
+    try {
+      parseProxyUrl(proxyRaw)
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err))
+    }
   }
   return { ok: errors.length === 0, errors }
 }
