@@ -1,8 +1,9 @@
 /**
- * Mail Trigger 后台 Worker 主程序
+ * Mail Trigger 后台 Worker 主程序（多邮箱并发架构）
  *
- * 负责安全持久化管理（密码仅存系统钥匙串 orca.secrets）、IMAP IDLE/轮询连接维护、
- * 两阶段邮件筛选、任务去重、附件落盘与通过 workspace.create 唤醒 Orca Agent。
+ * 负责安全持久化管理（密码仅存系统钥匙串 orca.secrets，按邮箱 ID 隔离）、
+ * 多邮箱独立 IMAP IDLE/轮询连接维护、两阶段邮件筛选、任务去重、
+ * 附件落盘与通过 workspace.create 唤醒 Orca Agent。
  */
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -33,6 +34,7 @@ import type {
   ImapCursorState,
   ImapTestResult,
   MailboxConfig,
+  MailboxSnapshot,
   MailPhase,
   ParsedEmail,
   ParsedEmailHeader,
@@ -44,15 +46,16 @@ import type {
 import { PROVIDER_PRESETS } from './types.ts'
 
 const STORAGE_KEYS = {
-  mailbox: 'mailbox.config',
+  mailboxes: 'mailboxes.list',
+  legacyMailbox: 'mailbox.config',
   rules: 'rules.list',
-  cursor: 'cursor.state',
+  cursors: 'cursors.map',
+  legacyCursor: 'cursor.state',
   tasks: 'tasks.list'
 } as const
 
-const SECRET_KEYS = {
-  password: 'imap.password'
-} as const
+const LEGACY_SECRET_PASSWORD_KEY = 'imap.password'
+const DEFAULT_MIGRATED_MAILBOX_ID = 'mb-default'
 
 const STATUS_BAR_ID = 'mail-status'
 const MAX_TASKS_HISTORY = 100
@@ -82,8 +85,34 @@ export type MailTriggerDeps = {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
-export function createDefaultMailbox(): MailboxConfig {
+/** 单个邮箱的运行时状态与独立监听协程句柄 */
+type MailboxRuntime = {
+  config: MailboxConfig
+  hasPassword: boolean
+  phase: MailPhase
+  cursor: ImapCursorState
+  lastCheckAt: string | null
+  lastSuccessAt: string | null
+  lastError: string | null
+  idleSupported: boolean | null
+  loopController: AbortController | null
+  loopTask: Promise<void> | null
+  activeIdleClient: ImapSessionLike | null
+  cycleLock: Promise<unknown>
+}
+
+function secretKeyForMailbox(id: string): string {
+  return `imap.password.${id}`
+}
+
+function generateMailboxId(): string {
+  return `mb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+}
+
+export function createDefaultMailbox(id?: string): MailboxConfig {
   return {
+    id: id?.trim() || generateMailboxId(),
+    label: '',
     enabled: false,
     preset: 'custom',
     host: '',
@@ -98,19 +127,12 @@ export function createDefaultMailbox(): MailboxConfig {
   }
 }
 
-function defaultCursor(folder = 'INBOX'): ImapCursorState {
+/** 根据预设规范化邮箱配置及唯一 ID */
+function normalizeMailboxConfig(raw: Partial<MailboxConfig>): MailboxConfig {
+  const preset = raw.preset && raw.preset in PROVIDER_PRESETS ? raw.preset : 'custom'
   return {
-    folder,
-    uidValidity: 0,
-    lastUid: 0,
-    processedKeys: []
-  }
-}
-
-/** 根据预设规范化端口/TLS/ID 开关 */
-function normalizeMailboxConfig(raw: MailboxConfig): MailboxConfig {
-  const preset = raw.preset in PROVIDER_PRESETS ? raw.preset : 'custom'
-  return {
+    id: String(raw.id ?? '').trim() || generateMailboxId(),
+    label: String(raw.label ?? '').trim(),
     enabled: Boolean(raw.enabled),
     preset,
     host: String(raw.host ?? '').trim(),
@@ -120,8 +142,32 @@ function normalizeMailboxConfig(raw: MailboxConfig): MailboxConfig {
     folder: String(raw.folder ?? '').trim() || 'INBOX',
     pollIntervalSec: Math.min(3600, Math.max(10, Math.round(Number(raw.pollIntervalSec) || 60))),
     maxConcurrent: Math.min(20, Math.max(1, Math.round(Number(raw.maxConcurrent) || 3))),
-    sendImapId: Boolean(raw.sendImapId),
+    sendImapId: raw.sendImapId === undefined ? true : Boolean(raw.sendImapId),
     allowSelfSignedCert: Boolean(raw.allowSelfSignedCert)
+  }
+}
+
+function defaultCursor(folder = 'INBOX'): ImapCursorState {
+  return {
+    folder,
+    uidValidity: 0,
+    lastUid: 0,
+    processedKeys: []
+  }
+}
+
+function normalizeCursor(raw: unknown, fallbackFolder: string): ImapCursorState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaultCursor(fallbackFolder)
+  }
+  const c = raw as Partial<ImapCursorState>
+  return {
+    folder: String(c.folder || fallbackFolder || 'INBOX'),
+    uidValidity: Number(c.uidValidity) || 0,
+    lastUid: Number(c.lastUid) || 0,
+    processedKeys: Array.isArray(c.processedKeys)
+      ? c.processedKeys.map((k) => String(k)).slice(-MAX_PROCESSED_KEYS)
+      : []
   }
 }
 
@@ -130,6 +176,7 @@ function normalizeRule(raw: TriggerRule): TriggerRule {
     id: String(raw.id || '').trim() || `rule-${Date.now()}`,
     name: String(raw.name ?? '').trim(),
     enabled: Boolean(raw.enabled),
+    mailboxId: String(raw.mailboxId ?? '').trim(),
     projectId: String(raw.projectId ?? '').trim(),
     projectName: String(raw.projectName ?? '').trim(),
     hostId: raw.hostId ?? null,
@@ -149,6 +196,10 @@ function normalizeRule(raw: TriggerRule): TriggerRule {
     dedupRegex: String(raw.dedupRegex ?? '').trim(),
     promptTemplate: String(raw.promptTemplate ?? '')
   }
+}
+
+function getMailboxDisplayName(cfg: MailboxConfig): string {
+  return cfg.label.trim() || cfg.username.trim() || cfg.host.trim() || cfg.id
 }
 
 function createHostError(code: string, message: string): Error & { code: string } {
@@ -176,11 +227,11 @@ export type MailTriggerController = {
   start(): Promise<void>
   stop(): Promise<void>
   getSnapshot(): Promise<PluginSnapshot>
-  checkNow(): Promise<CheckNowResult>
+  checkNow(mailboxId?: string): Promise<CheckNowResult>
 }
 
 /**
- * 构建可独立测试与运行的 Mail Trigger 控制器
+ * 构建可独立测试与运行的多邮箱 Mail Trigger 控制器
  */
 export function createMailTriggerController(
   orca: OrcaWorkerApi,
@@ -200,66 +251,161 @@ export function createMailTriggerController(
         allowSelfSignedCert: cfg.allowSelfSignedCert
       }))
 
-  let mailbox: MailboxConfig = createDefaultMailbox()
+  let mailboxes: MailboxRuntime[] = []
   let rules: TriggerRule[] = []
-  let cursor: ImapCursorState = defaultCursor()
   let tasks: DispatchedTask[] = []
-  let hasPassword = false
   let secretProtection: 'os-keyring' | 'unavailable' = 'os-keyring'
-  let phase: MailPhase = 'unconfigured'
-  let lastCheckAt: string | null = null
-  let lastSuccessAt: string | null = null
-  let lastError: string | null = null
-  let idleSupported: boolean | null = null
   let cachedProjects: ProjectSummary[] = []
   let activeWorktreeCount = 0
-
-  let loopController: AbortController | null = null
-  let loopTask: Promise<void> | null = null
-  let activeIdleClient: ImapSessionLike | null = null
-  let cycleLock: Promise<unknown> = Promise.resolve()
+  let dispatchLock: Promise<unknown> = Promise.resolve()
   let stopped = false
 
-  /** 串行化共享连接或游标写操作 */
-  function withCycleLock<T>(fn: () => Promise<T>): Promise<T> {
-    const next = cycleLock.then(fn, fn)
-    cycleLock = next.then(
+  function createRuntime(cfg: MailboxConfig, cursor?: ImapCursorState, hasPwd = false): MailboxRuntime {
+    return {
+      config: cfg,
+      hasPassword: hasPwd,
+      phase: 'unconfigured',
+      cursor: cursor ?? defaultCursor(cfg.folder),
+      lastCheckAt: null,
+      lastSuccessAt: null,
+      lastError: null,
+      idleSupported: null,
+      loopController: null,
+      loopTask: null,
+      activeIdleClient: null,
+      cycleLock: Promise.resolve()
+    }
+  }
+
+  /** 串行化单个邮箱的 IMAP 会话及游标操作 */
+  function withMailboxLock<T>(rt: MailboxRuntime, fn: () => Promise<T>): Promise<T> {
+    const next = rt.cycleLock.then(fn, fn)
+    rt.cycleLock = next.then(
       () => undefined,
       () => undefined
     )
     return next
   }
 
-  async function loadPersistedState(): Promise<void> {
-    const [rawMailbox, rawRules, rawCursor, rawTasks, secretVal] = await Promise.all([
-      orca.storage.get(STORAGE_KEYS.mailbox),
-      orca.storage.get(STORAGE_KEYS.rules),
-      orca.storage.get(STORAGE_KEYS.cursor),
-      orca.storage.get(STORAGE_KEYS.tasks),
-      orca.secrets.get(SECRET_KEYS.password).catch(() => null)
-    ])
+  /** 串行化跨邮箱的任务创建与历史记录落盘，避免并发写覆盖与工作区名碰撞 */
+  function withDispatchLock<T>(fn: () => Promise<T>): Promise<T> {
+    const next = dispatchLock.then(fn, fn)
+    dispatchLock = next.then(
+      () => undefined,
+      () => undefined
+    )
+    return next
+  }
 
-    if (rawMailbox && typeof rawMailbox === 'object' && !Array.isArray(rawMailbox)) {
-      mailbox = normalizeMailboxConfig(rawMailbox as MailboxConfig)
+  function isMailboxConfigured(rt: MailboxRuntime): boolean {
+    return validateMailbox(rt.config).ok && rt.hasPassword
+  }
+
+  function computeMailboxPhase(rt: MailboxRuntime): MailPhase {
+    if (!isMailboxConfigured(rt)) return 'unconfigured'
+    if (!rt.config.enabled) return 'paused'
+    return rt.phase
+  }
+
+  function computeGlobalPhase(): MailPhase {
+    const configured = mailboxes.filter(isMailboxConfigured)
+    if (configured.length === 0) return 'unconfigured'
+    const enabled = configured.filter((m) => m.config.enabled)
+    if (enabled.length === 0) return 'paused'
+
+    const phases = enabled.map(computeMailboxPhase)
+    if (phases.some((p) => p === 'polling' || p === 'connecting')) return 'polling'
+    if (phases.some((p) => p === 'listening')) return 'listening'
+    if (phases.some((p) => p === 'backing_off')) return 'backing_off'
+    if (phases.some((p) => p === 'error')) return 'error'
+    return 'paused'
+  }
+
+  async function readSecretPassword(mailboxId: string): Promise<string> {
+    const scoped = (await orca.secrets.get(secretKeyForMailbox(mailboxId)).catch(() => null)) ?? ''
+    if (scoped) return scoped
+    if (mailboxId === DEFAULT_MIGRATED_MAILBOX_ID || mailboxes.length <= 1) {
+      return (await orca.secrets.get(LEGACY_SECRET_PASSWORD_KEY).catch(() => null)) ?? ''
     }
+    return ''
+  }
+
+  async function loadPersistedState(): Promise<void> {
+    const [rawMailboxes, rawLegacyMailbox, rawRules, rawCursors, rawLegacyCursor, rawTasks] =
+      await Promise.all([
+        orca.storage.get(STORAGE_KEYS.mailboxes),
+        orca.storage.get(STORAGE_KEYS.legacyMailbox),
+        orca.storage.get(STORAGE_KEYS.rules),
+        orca.storage.get(STORAGE_KEYS.cursors),
+        orca.storage.get(STORAGE_KEYS.legacyCursor),
+        orca.storage.get(STORAGE_KEYS.tasks)
+      ])
+
+    let loadedConfigs: MailboxConfig[] = []
+    let migratedFromLegacy = false
+
+    if (Array.isArray(rawMailboxes)) {
+      loadedConfigs = rawMailboxes
+        .filter((item): item is Partial<MailboxConfig> => Boolean(item && typeof item === 'object'))
+        .map((item) => normalizeMailboxConfig(item))
+    } else if (
+      rawLegacyMailbox &&
+      typeof rawLegacyMailbox === 'object' &&
+      !Array.isArray(rawLegacyMailbox)
+    ) {
+      const legacy = rawLegacyMailbox as Partial<MailboxConfig>
+      loadedConfigs = [
+        normalizeMailboxConfig({
+          ...legacy,
+          id: legacy.id?.trim() || DEFAULT_MIGRATED_MAILBOX_ID
+        })
+      ]
+      migratedFromLegacy = true
+    }
+
+    // 去重邮箱 ID，防止异常数据造成键碰撞
+    const seenIds = new Set<string>()
+    loadedConfigs = loadedConfigs.filter((cfg) => {
+      if (seenIds.has(cfg.id)) return false
+      seenIds.add(cfg.id)
+      return true
+    })
+
+    const cursorsMap: Record<string, unknown> =
+      rawCursors && typeof rawCursors === 'object' && !Array.isArray(rawCursors)
+        ? (rawCursors as Record<string, unknown>)
+        : {}
+
     if (Array.isArray(rawRules)) {
       rules = (rawRules as TriggerRule[]).map(normalizeRule)
-    }
-    if (rawCursor && typeof rawCursor === 'object' && !Array.isArray(rawCursor)) {
-      const c = rawCursor as Partial<ImapCursorState>
-      cursor = {
-        folder: String(c.folder || mailbox.folder || 'INBOX'),
-        uidValidity: Number(c.uidValidity) || 0,
-        lastUid: Number(c.lastUid) || 0,
-        processedKeys: Array.isArray(c.processedKeys)
-          ? c.processedKeys.map((k) => String(k)).slice(-MAX_PROCESSED_KEYS)
-          : []
-      }
     }
     if (Array.isArray(rawTasks)) {
       tasks = (rawTasks as DispatchedTask[]).slice(0, MAX_TASKS_HISTORY)
     }
-    hasPassword = Boolean(secretVal && secretVal.length > 0)
+
+    mailboxes = []
+    for (const cfg of loadedConfigs) {
+      const rawCur =
+        cursorsMap[cfg.id] ?? (migratedFromLegacy ? rawLegacyCursor : undefined)
+      const cursor = normalizeCursor(rawCur, cfg.folder)
+
+      let pwd = (await orca.secrets.get(secretKeyForMailbox(cfg.id)).catch(() => null)) ?? ''
+      if (!pwd && (migratedFromLegacy || cfg.id === DEFAULT_MIGRATED_MAILBOX_ID || loadedConfigs.length === 1)) {
+        const legacyPwd =
+          (await orca.secrets.get(LEGACY_SECRET_PASSWORD_KEY).catch(() => null)) ?? ''
+        if (legacyPwd) {
+          pwd = legacyPwd
+          await orca.secrets.set(secretKeyForMailbox(cfg.id), legacyPwd).catch(() => undefined)
+        }
+      }
+
+      mailboxes.push(createRuntime(cfg, cursor, pwd.length > 0))
+    }
+
+    if (migratedFromLegacy && mailboxes.length > 0) {
+      await persistMailboxes().catch(() => undefined)
+      await persistCursors().catch(() => undefined)
+    }
 
     try {
       const prot = await orca.host.call('secrets.protection', undefined)
@@ -269,9 +415,20 @@ export function createMailTriggerController(
     }
   }
 
-  async function persistCursor(): Promise<void> {
-    cursor.processedKeys = cursor.processedKeys.slice(-MAX_PROCESSED_KEYS)
-    await orca.storage.set(STORAGE_KEYS.cursor, cursor as JsonValue)
+  async function persistMailboxes(): Promise<void> {
+    await orca.storage.set(
+      STORAGE_KEYS.mailboxes,
+      mailboxes.map((m) => m.config) as unknown as JsonValue
+    )
+  }
+
+  async function persistCursors(): Promise<void> {
+    const payload: Record<string, ImapCursorState> = {}
+    for (const rt of mailboxes) {
+      rt.cursor.processedKeys = rt.cursor.processedKeys.slice(-MAX_PROCESSED_KEYS)
+      payload[rt.config.id] = rt.cursor
+    }
+    await orca.storage.set(STORAGE_KEYS.cursors, payload as unknown as JsonValue)
   }
 
   async function persistTasks(): Promise<void> {
@@ -333,48 +490,91 @@ export function createMailTriggerController(
     }
   }
 
-  function isConfigured(): boolean {
-    return validateMailbox(mailbox).ok && hasPassword
+  function pickLatestTimestamp(values: Array<string | null>): string | null {
+    let best: string | null = null
+    let bestMs = -1
+    for (const val of values) {
+      if (!val) continue
+      const ms = Date.parse(val)
+      if (Number.isFinite(ms) && ms >= bestMs) {
+        bestMs = ms
+        best = val
+      }
+    }
+    return best
   }
 
-  function computeIdlePhase(): MailPhase {
-    if (!isConfigured()) return 'unconfigured'
-    if (!mailbox.enabled) return 'paused'
-    return phase
+  function buildMailboxSnapshot(rt: MailboxRuntime): MailboxSnapshot {
+    return {
+      config: { ...rt.config },
+      phase: computeMailboxPhase(rt),
+      hasPassword: rt.hasPassword,
+      cursor: {
+        folder: rt.cursor.folder,
+        uidValidity: rt.cursor.uidValidity,
+        lastUid: rt.cursor.lastUid
+      },
+      lastCheckAt: rt.lastCheckAt,
+      lastSuccessAt: rt.lastSuccessAt,
+      lastError: rt.lastError,
+      idleSupported: rt.idleSupported
+    }
   }
 
   function buildSnapshot(): PluginSnapshot {
+    const configured = mailboxes.filter(isMailboxConfigured)
+    const enabledConfigured = configured.filter((m) => m.config.enabled)
+    const totalMaxConcurrent =
+      enabledConfigured.length > 0
+        ? enabledConfigured.reduce((sum, m) => sum + m.config.maxConcurrent, 0)
+        : configured.length > 0
+          ? configured.reduce((sum, m) => sum + m.config.maxConcurrent, 0)
+          : 3
+
+    const errorLines = (enabledConfigured.length > 0 ? enabledConfigured : mailboxes)
+      .filter((m) => Boolean(m.lastError))
+      .map((m) =>
+        mailboxes.length > 1
+          ? `[${getMailboxDisplayName(m.config)}] ${m.lastError}`
+          : String(m.lastError)
+      )
+
+    const idleVals = enabledConfigured
+      .map((m) => m.idleSupported)
+      .filter((v): v is boolean => v !== null)
+    const aggregatedIdle =
+      idleVals.length === 0 ? null : idleVals.some(Boolean)
+
     return {
-      phase: computeIdlePhase(),
-      hasPassword,
+      phase: computeGlobalPhase(),
       secretProtection,
-      mailbox: { ...mailbox },
+      mailboxes: mailboxes.map(buildMailboxSnapshot),
+      totalMaxConcurrent,
       rules: rules.map((r) => ({ ...r })),
-      cursor: {
-        folder: cursor.folder,
-        uidValidity: cursor.uidValidity,
-        lastUid: cursor.lastUid
-      },
       tasks: tasks.map((t) => ({ ...t })),
       projects: cachedProjects.map((p) => ({ ...p })),
       activeWorktreeCount,
-      lastCheckAt,
-      lastSuccessAt,
-      lastError,
-      idleSupported
+      lastCheckAt: pickLatestTimestamp(mailboxes.map((m) => m.lastCheckAt)),
+      lastSuccessAt: pickLatestTimestamp(mailboxes.map((m) => m.lastSuccessAt)),
+      lastError: errorLines.length > 0 ? errorLines.join(' | ') : null,
+      idleSupported: aggregatedIdle
     }
   }
 
   async function updateStatusBar(): Promise<void> {
-    const currentPhase = computeIdlePhase()
+    const snap = buildSnapshot()
     const enabledRulesCount = rules.filter((r) => r.enabled).length
+    const activeBoxes = snap.mailboxes.filter((m) => m.phase === 'listening' || m.phase === 'polling').length
     let text = 'Mail: Ready'
     let icon: 'zap' | 'pause' | 'warning' | 'bell' = 'zap'
     let tone: 'neutral' | 'accent' | 'warning' | 'danger' = 'neutral'
 
-    switch (currentPhase) {
+    switch (snap.phase) {
       case 'listening':
-        text = `Mail: Listening (${enabledRulesCount})`
+        text =
+          snap.mailboxes.length > 1
+            ? `Mail: ${activeBoxes}/${snap.mailboxes.length}`
+            : `Mail: Listening (${enabledRulesCount})`
         icon = 'zap'
         tone = 'accent'
         break
@@ -403,12 +603,12 @@ export function createMailTriggerController(
     }
 
     const tooltipParts = [
-      `Mail Trigger (${currentPhase})`,
-      mailbox.host ? `Server: ${mailbox.host}:${mailbox.port}/${mailbox.folder}` : 'Server not configured',
+      `Mail Trigger (${snap.phase})`,
+      `Mailboxes: ${activeBoxes}/${snap.mailboxes.length}`,
       `Rules: ${enabledRulesCount}/${rules.length}`,
       `Tasks: ${tasks.length}`
     ]
-    if (lastError) tooltipParts.push(`Last error: ${lastError}`)
+    if (snap.lastError) tooltipParts.push(`Last error: ${snap.lastError}`)
 
     try {
       await orca.host.call('statusBar.update', {
@@ -463,54 +663,51 @@ export function createMailTriggerController(
     return { dir: taskDir, paths }
   }
 
-  /** 对单个已连接并登录的 IMAP 会话执行一次增量扫描与任务派发 */
-  async function syncWithSession(client: ImapSessionLike): Promise<{
+  /** 对单个邮箱的已登录 IMAP 会话执行一次增量扫描与任务派发 */
+  async function syncMailboxWithSession(
+    rt: MailboxRuntime,
+    client: ImapSessionLike
+  ): Promise<{
     matchedCount: number
     dispatchedCount: number
     skippedCount: number
   }> {
-    lastCheckAt = new Date().toISOString()
-    idleSupported = client.supportsIdle
+    rt.lastCheckAt = new Date().toISOString()
+    rt.idleSupported = client.supportsIdle
 
-    const examineRes = await client.examine(mailbox.folder)
-    if (cursor.folder !== examineRes.folder) {
-      cursor = defaultCursor(examineRes.folder)
+    const examineRes = await client.examine(rt.config.folder)
+    if (rt.cursor.folder !== examineRes.folder) {
+      rt.cursor = defaultCursor(examineRes.folder)
     }
 
     // 首次接入邮箱或服务端 UIDVALIDITY 重置时，将游标对齐到当前最新位置，避免导入历史存量邮件
-    if (cursor.uidValidity === 0) {
-      cursor.uidValidity = examineRes.uidValidity || 1
-      cursor.lastUid = Math.max(0, examineRes.uidNext - 1)
-      await persistCursor()
-      lastSuccessAt = new Date().toISOString()
-      lastError = null
+    if (rt.cursor.uidValidity === 0 || (examineRes.uidValidity > 0 && examineRes.uidValidity !== rt.cursor.uidValidity)) {
+      rt.cursor.uidValidity = examineRes.uidValidity || 1
+      rt.cursor.lastUid = Math.max(0, examineRes.uidNext - 1)
+      await persistCursors()
+      rt.lastSuccessAt = new Date().toISOString()
+      rt.lastError = null
       return { matchedCount: 0, dispatchedCount: 0, skippedCount: 0 }
     }
 
-    if (examineRes.uidValidity > 0 && examineRes.uidValidity !== cursor.uidValidity) {
-      cursor.uidValidity = examineRes.uidValidity
-      cursor.lastUid = Math.max(0, examineRes.uidNext - 1)
-      await persistCursor()
-      lastSuccessAt = new Date().toISOString()
-      lastError = null
-      return { matchedCount: 0, dispatchedCount: 0, skippedCount: 0 }
-    }
-
-    const enabledRules = rules.filter((r) => r.enabled)
-    const allNewUids = await client.searchUidsAfter(cursor.lastUid)
+    // 仅筛选绑定此邮箱或设置为“全部邮箱”的启用规则
+    const applicableRules = rules.filter(
+      (r) => r.enabled && (!r.mailboxId || r.mailboxId === rt.config.id)
+    )
+    const allNewUids = await client.searchUidsAfter(rt.cursor.lastUid)
     if (allNewUids.length === 0) {
-      lastSuccessAt = new Date().toISOString()
-      lastError = null
+      rt.lastSuccessAt = new Date().toISOString()
+      rt.lastError = null
       return { matchedCount: 0, dispatchedCount: 0, skippedCount: 0 }
     }
 
     const batchUids = allNewUids.slice(0, MAX_UIDS_PER_BATCH)
-    if (enabledRules.length === 0) {
-      // 没有启用规则时仍前移游标，避免停用规则期间积压邮件在重新启用后突然补发
-      cursor.lastUid = batchUids[batchUids.length - 1]
-      await persistCursor()
-      lastSuccessAt = new Date().toISOString()
-      lastError = null
+    if (applicableRules.length === 0) {
+      // 没有适用规则时仍前移游标，避免停用期间积压邮件在启用规则后突然补发
+      rt.cursor.lastUid = batchUids[batchUids.length - 1]
+      await persistCursors()
+      rt.lastSuccessAt = new Date().toISOString()
+      rt.lastError = null
       return { matchedCount: 0, dispatchedCount: 0, skippedCount: 0 }
     }
 
@@ -518,58 +715,34 @@ export function createMailTriggerController(
     const headerByUid = new Map(headers.map((h) => [h.uid, h]))
     await refreshHostContext()
 
-    let existingWorkspaces: Array<{ id: string; name: string; status?: { state: string } }> = []
-    try {
-      const wsRes = await orca.host.call('workspace.list', { includeStatus: true })
-      existingWorkspaces = wsRes.workspaces
-    } catch {
-      existingWorkspaces = []
-    }
-    const existingWorkspaceNames = new Set(existingWorkspaces.map((w) => w.name.toLowerCase()))
-    const knownWorkspaceStates = new Map(
-      existingWorkspaces.map((w) => [w.id, w.status?.state ?? 'active'])
-    )
-
     let matchedCount = 0
     let dispatchedCount = 0
     let skippedCount = 0
     let cursorBlockedByThrottle = false
-
-    const countRunningMailTasks = () => {
-      let running = 0
-      for (const task of tasks) {
-        if (task.status === 'working') {
-          running += 1
-        } else if (task.status === 'dispatched' && task.workspaceId) {
-          const st = knownWorkspaceStates.get(task.workspaceId)
-          if (st === 'working' || st === 'permission') running += 1
-        }
-      }
-      return running
-    }
+    const mailboxLabel = getMailboxDisplayName(rt.config)
 
     for (const uid of batchUids) {
       const header = headerByUid.get(uid)
       if (!header) {
-        if (!cursorBlockedByThrottle) cursor.lastUid = Math.max(cursor.lastUid, uid)
+        if (!cursorBlockedByThrottle) rt.cursor.lastUid = Math.max(rt.cursor.lastUid, uid)
         continue
       }
 
-      const potentialRules = enabledRules.filter((r) => headerPotentiallyMatchesRule(header, r))
+      const potentialRules = applicableRules.filter((r) => headerPotentiallyMatchesRule(header, r))
       if (potentialRules.length === 0) {
-        if (!cursorBlockedByThrottle) cursor.lastUid = Math.max(cursor.lastUid, uid)
+        if (!cursorBlockedByThrottle) rt.cursor.lastUid = Math.max(rt.cursor.lastUid, uid)
         continue
       }
 
       const fullEmail = await client.fetchFullMessage(uid)
       if (!fullEmail) {
-        if (!cursorBlockedByThrottle) cursor.lastUid = Math.max(cursor.lastUid, uid)
+        if (!cursorBlockedByThrottle) rt.cursor.lastUid = Math.max(rt.cursor.lastUid, uid)
         continue
       }
 
       const matchedRule = findMatchingRule(fullEmail, potentialRules)
       if (!matchedRule) {
-        if (!cursorBlockedByThrottle) cursor.lastUid = Math.max(cursor.lastUid, uid)
+        if (!cursorBlockedByThrottle) rt.cursor.lastUid = Math.max(rt.cursor.lastUid, uid)
         continue
       }
 
@@ -577,325 +750,418 @@ export function createMailTriggerController(
       const dedupKey = deriveDedupKey(fullEmail, matchedRule)
       const workspaceName = buildWorkspaceName(matchedRule, fullEmail, dedupKey)
 
-      const alreadyProcessed =
-        cursor.processedKeys.includes(dedupKey) ||
-        existingWorkspaceNames.has(workspaceName.toLowerCase())
+      const stepOutcome = await withDispatchLock(async () => {
+        let existingWorkspaces: Array<{ id: string; name: string; status?: { state: string } }> = []
+        try {
+          const wsRes = await orca.host.call('workspace.list', { includeStatus: true })
+          existingWorkspaces = wsRes.workspaces
+        } catch {
+          existingWorkspaces = []
+        }
+        const existingWorkspaceNames = new Set(existingWorkspaces.map((w) => w.name.toLowerCase()))
+        const knownWorkspaceStates = new Map(
+          existingWorkspaces.map((w) => [w.id, w.status?.state ?? 'active'])
+        )
 
-      if (alreadyProcessed) {
-        skippedCount += 1
-        tasks.unshift({
-          id: `task-${Date.now()}-${uid}`,
-          dedupKey,
-          uid,
-          messageId: fullEmail.messageId,
-          ruleId: matchedRule.id,
-          ruleName: matchedRule.name,
-          projectId: matchedRule.projectId,
-          projectName: matchedRule.projectName,
-          workspaceId: null,
-          workspaceName,
-          subject: fullEmail.subject || '(无主题)',
-          sender: fullEmail.fromAddress || 'unknown',
-          receivedAt: fullEmail.date || new Date().toISOString(),
-          createdAt: new Date().toISOString(),
-          status: 'duplicate_skipped',
-          agent: matchedRule.agent || null,
-          attachmentCount: fullEmail.attachments.length,
-          attachmentDir: null,
-          error: null
-        })
-        if (!cursorBlockedByThrottle) cursor.lastUid = Math.max(cursor.lastUid, uid)
-        continue
-      }
+        const alreadyProcessed =
+          rt.cursor.processedKeys.includes(dedupKey) ||
+          existingWorkspaceNames.has(workspaceName.toLowerCase())
 
-      if (countRunningMailTasks() >= mailbox.maxConcurrent) {
-        // 达到并发上限：停在当前 UID 之前，等待下个周期释放工作区后再处理
+        if (alreadyProcessed) {
+          tasks.unshift({
+            id: `task-${Date.now()}-${uid}`,
+            dedupKey,
+            uid,
+            messageId: fullEmail.messageId,
+            mailboxId: rt.config.id,
+            mailboxLabel,
+            ruleId: matchedRule.id,
+            ruleName: matchedRule.name,
+            projectId: matchedRule.projectId,
+            projectName: matchedRule.projectName,
+            workspaceId: null,
+            workspaceName,
+            subject: fullEmail.subject || '(无主题)',
+            sender: fullEmail.fromAddress || 'unknown',
+            receivedAt: fullEmail.date || new Date().toISOString(),
+            createdAt: new Date().toISOString(),
+            status: 'duplicate_skipped',
+            agent: matchedRule.agent || null,
+            attachmentCount: fullEmail.attachments.length,
+            attachmentDir: null,
+            error: null
+          })
+          return 'skipped' as const
+        }
+
+        // 按邮箱计算当前仍在运行的任务数，避免多邮箱之间互相阻塞配额
+        let runningForMailbox = 0
+        for (const task of tasks) {
+          if (task.mailboxId && task.mailboxId !== rt.config.id) continue
+          if (task.status === 'working') {
+            runningForMailbox += 1
+          } else if (task.status === 'dispatched' && task.workspaceId) {
+            const st = knownWorkspaceStates.get(task.workspaceId)
+            if (st === 'working' || st === 'permission') runningForMailbox += 1
+          }
+        }
+        if (runningForMailbox >= rt.config.maxConcurrent) {
+          return 'throttled' as const
+        }
+
+        const taskId = `mail-${uid}-${Date.now().toString(36)}`
+        let attachmentDir: string | null = null
+        let attachmentPaths: string[] = []
+        try {
+          const saved = await saveAttachmentsToTemp(taskId, fullEmail)
+          attachmentDir = saved.dir
+          attachmentPaths = saved.paths
+        } catch {
+          attachmentPaths = []
+        }
+
+        const projectMeta = cachedProjects.find((p) => p.id === matchedRule.projectId)
+        const targetHostId = matchedRule.hostId ?? projectMeta?.hostId ?? undefined
+        const prompt = buildAgentPrompt(matchedRule, fullEmail, attachmentPaths)
+
+        try {
+          const agentName = matchedRule.agent.trim()
+          const createParams: {
+            projectId: string
+            hostId?: string
+            name: string
+            baseBranch?: string
+            agent?: string
+            prompt?: string
+            open: boolean
+          } = {
+            projectId: matchedRule.projectId,
+            name: workspaceName,
+            open: matchedRule.openWorkspace
+          }
+          if (targetHostId) createParams.hostId = targetHostId
+          if (matchedRule.baseBranch.trim()) createParams.baseBranch = matchedRule.baseBranch.trim()
+          if (agentName) {
+            createParams.agent = agentName
+            createParams.prompt = prompt
+          }
+
+          const created = await orca.host.call('workspace.create', createParams)
+          rt.cursor.processedKeys.push(dedupKey)
+
+          tasks.unshift({
+            id: taskId,
+            dedupKey,
+            uid,
+            messageId: fullEmail.messageId,
+            mailboxId: rt.config.id,
+            mailboxLabel,
+            ruleId: matchedRule.id,
+            ruleName: matchedRule.name,
+            projectId: matchedRule.projectId,
+            projectName: projectMeta?.name ?? matchedRule.projectName,
+            workspaceId: created.workspaceId,
+            workspaceName,
+            subject: fullEmail.subject || '(无主题)',
+            sender: fullEmail.fromAddress || 'unknown',
+            receivedAt: fullEmail.date || new Date().toISOString(),
+            createdAt: new Date().toISOString(),
+            status: 'dispatched',
+            agent: matchedRule.agent || null,
+            attachmentCount: attachmentPaths.length,
+            attachmentDir,
+            error: null
+          })
+
+          await orca.host
+            .call('notifications.show', {
+              title: `Mail Trigger (${mailboxLabel}) → ${matchedRule.name}`,
+              body: `${fullEmail.subject || '(无主题)'} (${fullEmail.fromAddress})`
+            })
+            .catch(() => undefined)
+          return 'dispatched' as const
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          tasks.unshift({
+            id: taskId,
+            dedupKey,
+            uid,
+            messageId: fullEmail.messageId,
+            mailboxId: rt.config.id,
+            mailboxLabel,
+            ruleId: matchedRule.id,
+            ruleName: matchedRule.name,
+            projectId: matchedRule.projectId,
+            projectName: matchedRule.projectName,
+            workspaceId: null,
+            workspaceName,
+            subject: fullEmail.subject || '(无主题)',
+            sender: fullEmail.fromAddress || 'unknown',
+            receivedAt: fullEmail.date || new Date().toISOString(),
+            createdAt: new Date().toISOString(),
+            status: 'failed',
+            agent: matchedRule.agent || null,
+            attachmentCount: attachmentPaths.length,
+            attachmentDir,
+            error: message
+          })
+          return 'failed' as const
+        }
+      })
+
+      if (stepOutcome === 'throttled') {
         cursorBlockedByThrottle = true
         break
       }
-
-      const taskId = `mail-${uid}-${Date.now().toString(36)}`
-      let attachmentDir: string | null = null
-      let attachmentPaths: string[] = []
-      try {
-        const saved = await saveAttachmentsToTemp(taskId, fullEmail)
-        attachmentDir = saved.dir
-        attachmentPaths = saved.paths
-      } catch {
-        attachmentPaths = []
-      }
-
-      const projectMeta = cachedProjects.find((p) => p.id === matchedRule.projectId)
-      const targetHostId = matchedRule.hostId ?? projectMeta?.hostId ?? undefined
-      const prompt = buildAgentPrompt(matchedRule, fullEmail, attachmentPaths)
-
-      try {
-        const agentName = matchedRule.agent.trim()
-        const createParams: {
-          projectId: string
-          hostId?: string
-          name: string
-          baseBranch?: string
-          agent?: string
-          prompt?: string
-          open: boolean
-        } = {
-          projectId: matchedRule.projectId,
-          name: workspaceName,
-          open: matchedRule.openWorkspace
-        }
-        if (targetHostId) createParams.hostId = targetHostId
-        if (matchedRule.baseBranch.trim()) createParams.baseBranch = matchedRule.baseBranch.trim()
-        // Orca 宿主规定 workspace.create 传入 prompt 时必须显式指定 agent
-        if (agentName) {
-          createParams.agent = agentName
-          createParams.prompt = prompt
-        }
-
-        const created = await orca.host.call('workspace.create', createParams)
-
-        dispatchedCount += 1
-        existingWorkspaceNames.add(workspaceName.toLowerCase())
-        knownWorkspaceStates.set(created.workspaceId, 'working')
-        cursor.processedKeys.push(dedupKey)
-        if (!cursorBlockedByThrottle) cursor.lastUid = Math.max(cursor.lastUid, uid)
-
-        tasks.unshift({
-          id: taskId,
-          dedupKey,
-          uid,
-          messageId: fullEmail.messageId,
-          ruleId: matchedRule.id,
-          ruleName: matchedRule.name,
-          projectId: matchedRule.projectId,
-          projectName: projectMeta?.name ?? matchedRule.projectName,
-          workspaceId: created.workspaceId,
-          workspaceName,
-          subject: fullEmail.subject || '(无主题)',
-          sender: fullEmail.fromAddress || 'unknown',
-          receivedAt: fullEmail.date || new Date().toISOString(),
-          createdAt: new Date().toISOString(),
-          status: 'dispatched',
-          agent: matchedRule.agent || null,
-          attachmentCount: attachmentPaths.length,
-          attachmentDir,
-          error: null
-        })
-
-        await orca.host
-          .call('notifications.show', {
-            title: `Mail Trigger → ${matchedRule.name}`,
-            body: `${fullEmail.subject || '(无主题)'} (${fullEmail.fromAddress})`
-          })
-          .catch(() => undefined)
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        tasks.unshift({
-          id: taskId,
-          dedupKey,
-          uid,
-          messageId: fullEmail.messageId,
-          ruleId: matchedRule.id,
-          ruleName: matchedRule.name,
-          projectId: matchedRule.projectId,
-          projectName: matchedRule.projectName,
-          workspaceId: null,
-          workspaceName,
-          subject: fullEmail.subject || '(无主题)',
-          sender: fullEmail.fromAddress || 'unknown',
-          receivedAt: fullEmail.date || new Date().toISOString(),
-          createdAt: new Date().toISOString(),
-          status: 'failed',
-          agent: matchedRule.agent || null,
-          attachmentCount: attachmentPaths.length,
-          attachmentDir,
-          error: message
-        })
-        // 失败邮件不重复死循环重试同一失败消息，前移游标并在任务列表中展示错误原因
-        if (!cursorBlockedByThrottle) cursor.lastUid = Math.max(cursor.lastUid, uid)
-      }
+      if (stepOutcome === 'skipped') skippedCount += 1
+      if (stepOutcome === 'dispatched') dispatchedCount += 1
+      if (!cursorBlockedByThrottle) rt.cursor.lastUid = Math.max(rt.cursor.lastUid, uid)
     }
 
-    await Promise.all([persistCursor(), persistTasks()])
-    lastSuccessAt = new Date().toISOString()
-    lastError = null
+    await Promise.all([persistCursors(), persistTasks()])
+    rt.lastSuccessAt = new Date().toISOString()
+    rt.lastError = null
     return { matchedCount, dispatchedCount, skippedCount }
   }
 
-  /** 以短连接执行一次性检查（供手动 Check Now 或单元测试使用） */
-  async function checkOnceStandalone(): Promise<CheckNowResult> {
-    return withCycleLock(async () => {
+  /** 对指定单个邮箱执行一次性短连接巡检 */
+  async function checkSingleMailboxOnce(rt: MailboxRuntime): Promise<{
+    matchedCount: number
+    dispatchedCount: number
+    skippedCount: number
+    error: string | null
+  }> {
+    return withMailboxLock(rt, async () => {
       await refreshHostContext()
-      if (!isConfigured()) {
-        phase = 'unconfigured'
-        broadcastState()
-        throw createHostError('invalid_params', 'Mailbox host, username, or password is incomplete')
-      }
-
-      const password = (await orca.secrets.get(SECRET_KEYS.password)) ?? ''
-      if (!password) {
-        hasPassword = false
-        phase = 'unconfigured'
-        broadcastState()
-        throw createHostError('invalid_params', 'IMAP password is missing from OS keyring')
-      }
-
-      const previousPhase = phase
-      phase = 'polling'
-      broadcastState()
-
-      const client = createImapClient(mailbox)
-      try {
-        await client.connect()
-        await client.login(mailbox.username, password, mailbox.sendImapId)
-        const outcome = await syncWithSession(client)
-        phase = mailbox.enabled ? (client.supportsIdle ? 'listening' : 'polling') : 'paused'
+      if (!isMailboxConfigured(rt)) {
+        rt.phase = 'unconfigured'
         broadcastState()
         return {
-          checkedAt: lastCheckAt ?? new Date().toISOString(),
-          matchedCount: outcome.matchedCount,
-          dispatchedCount: outcome.dispatchedCount,
-          skippedCount: outcome.skippedCount,
-          error: null,
-          snapshot: buildSnapshot()
-        }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        lastError = message
-        phase = mailbox.enabled ? 'error' : previousPhase
-        broadcastState()
-        return {
-          checkedAt: lastCheckAt ?? new Date().toISOString(),
           matchedCount: 0,
           dispatchedCount: 0,
           skippedCount: 0,
-          error: message,
-          snapshot: buildSnapshot()
+          error: 'Mailbox host, username, or password is incomplete'
         }
+      }
+
+      const password = await readSecretPassword(rt.config.id)
+      if (!password) {
+        rt.hasPassword = false
+        rt.phase = 'unconfigured'
+        broadcastState()
+        return {
+          matchedCount: 0,
+          dispatchedCount: 0,
+          skippedCount: 0,
+          error: 'IMAP password is missing from OS keyring'
+        }
+      }
+
+      const previousPhase = rt.phase
+      rt.phase = 'polling'
+      broadcastState()
+
+      const client = createImapClient(rt.config)
+      try {
+        await client.connect()
+        await client.login(rt.config.username, password, rt.config.sendImapId)
+        const outcome = await syncMailboxWithSession(rt, client)
+        rt.phase = rt.config.enabled ? (client.supportsIdle ? 'listening' : 'polling') : 'paused'
+        broadcastState()
+        return { ...outcome, error: null }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        rt.lastError = message
+        rt.phase = rt.config.enabled ? 'error' : previousPhase
+        broadcastState()
+        return { matchedCount: 0, dispatchedCount: 0, skippedCount: 0, error: message }
       } finally {
         await client.close().catch(() => client.destroy())
       }
     })
   }
 
-  /** 长连接 IDLE + 定时兜底主循环，带指数退避 */
-  async function runMonitorLoop(signal: AbortSignal): Promise<void> {
+  /** 对单个邮箱或全部启用邮箱执行巡检 */
+  async function checkOnceStandalone(targetMailboxId?: string): Promise<CheckNowResult> {
+    await refreshHostContext()
+
+    let targets: MailboxRuntime[]
+    if (targetMailboxId) {
+      const target = mailboxes.find((m) => m.config.id === targetMailboxId)
+      if (!target) {
+        throw createHostError('invalid_params', `Mailbox "${targetMailboxId}" not found`)
+      }
+      targets = [target]
+    } else {
+      const configured = mailboxes.filter(isMailboxConfigured)
+      if (configured.length === 0) {
+        throw createHostError('invalid_params', 'No configured IMAP mailboxes')
+      }
+      const enabled = configured.filter((m) => m.config.enabled)
+      targets = enabled.length > 0 ? enabled : configured
+    }
+
+    let matchedCount = 0
+    let dispatchedCount = 0
+    let skippedCount = 0
+    const errors: string[] = []
+
+    for (const rt of targets) {
+      const wasRunning = Boolean(rt.loopTask && rt.config.enabled && isMailboxConfigured(rt))
+      if (wasRunning) await stopMailboxLoop(rt)
+      try {
+        const res = await checkSingleMailboxOnce(rt)
+        matchedCount += res.matchedCount
+        dispatchedCount += res.dispatchedCount
+        skippedCount += res.skippedCount
+        if (res.error) {
+          errors.push(
+            targets.length > 1 ? `[${getMailboxDisplayName(rt.config)}] ${res.error}` : res.error
+          )
+        }
+      } finally {
+        if (wasRunning && !stopped && mailboxes.includes(rt)) {
+          await restartMailboxLoop(rt)
+        }
+      }
+    }
+
+    const snap = buildSnapshot()
+    return {
+      checkedAt: snap.lastCheckAt ?? new Date().toISOString(),
+      matchedCount,
+      dispatchedCount,
+      skippedCount,
+      error: errors.length > 0 ? errors.join(' | ') : null,
+      snapshot: snap
+    }
+  }
+
+  /** 单个邮箱的长连接 IDLE + 定时兜底主循环，带指数退避 */
+  async function runMailboxMonitorLoop(rt: MailboxRuntime, signal: AbortSignal): Promise<void> {
     let errorAttempt = 0
 
-    while (!signal.aborted && !stopped && mailbox.enabled && isConfigured()) {
-      const password = (await orca.secrets.get(SECRET_KEYS.password)) ?? ''
+    while (!signal.aborted && !stopped && rt.config.enabled && isMailboxConfigured(rt)) {
+      const password = await readSecretPassword(rt.config.id)
       if (!password) {
-        hasPassword = false
-        phase = 'unconfigured'
+        rt.hasPassword = false
+        rt.phase = 'unconfigured'
         broadcastState()
         return
       }
 
-      const client = createImapClient(mailbox)
-      activeIdleClient = client
+      const client = createImapClient(rt.config)
+      rt.activeIdleClient = client
 
       try {
-        phase = 'connecting'
+        rt.phase = 'connecting'
         broadcastState()
 
         await client.connect()
-        await client.login(mailbox.username, password, mailbox.sendImapId)
-        idleSupported = client.supportsIdle
+        await client.login(rt.config.username, password, rt.config.sendImapId)
+        rt.idleSupported = client.supportsIdle
 
-        await withCycleLock(async () => {
-          phase = 'polling'
+        await withMailboxLock(rt, async () => {
+          rt.phase = 'polling'
           broadcastState()
-          await syncWithSession(client)
+          await syncMailboxWithSession(rt, client)
         })
         errorAttempt = 0
 
         if (client.supportsIdle) {
-          while (!signal.aborted && !stopped && mailbox.enabled) {
-            phase = 'listening'
+          while (!signal.aborted && !stopped && rt.config.enabled) {
+            rt.phase = 'listening'
             broadcastState()
             const idleOutcome = await client.idle(signal, idleRefreshMs)
-            if (signal.aborted || stopped || !mailbox.enabled || idleOutcome === 'aborted') {
+            if (signal.aborted || stopped || !rt.config.enabled || idleOutcome === 'aborted') {
               break
             }
-            await withCycleLock(async () => {
-              phase = 'polling'
+            await withMailboxLock(rt, async () => {
+              rt.phase = 'polling'
               broadcastState()
-              await syncWithSession(client)
+              await syncMailboxWithSession(rt, client)
             })
             if (idleOutcome === 'timeout') {
-              // 每次 15 分钟 IDLE 刷新后顺带更新一次既有工作区状态
               await refreshHostContext()
               broadcastState()
             }
           }
         } else {
-          // 服务器不支持 IDLE 时降级为同一连接或重连定时轮询
-          phase = 'polling'
+          rt.phase = 'polling'
           broadcastState()
           await client.close().catch(() => client.destroy())
-          activeIdleClient = null
-          await sleepFn(mailbox.pollIntervalSec * 1000, signal)
+          rt.activeIdleClient = null
+          await sleepFn(rt.config.pollIntervalSec * 1000, signal)
           continue
         }
       } catch (err) {
-        if (signal.aborted || stopped || !mailbox.enabled) break
+        if (signal.aborted || stopped || !rt.config.enabled) break
         const message = err instanceof Error ? err.message : String(err)
-        lastError = message
+        rt.lastError = message
         const delayMs = backoffMs[Math.min(errorAttempt, backoffMs.length - 1)] ?? 30_000
         errorAttempt += 1
-        phase = 'backing_off'
+        rt.phase = 'backing_off'
         broadcastState()
         await client.close().catch(() => client.destroy())
-        activeIdleClient = null
+        rt.activeIdleClient = null
         await sleepFn(delayMs, signal)
       } finally {
-        if (activeIdleClient === client) {
-          activeIdleClient = null
+        if (rt.activeIdleClient === client) {
+          rt.activeIdleClient = null
         }
         await client.close().catch(() => client.destroy())
       }
     }
 
-    if (!stopped) {
-      phase = computeIdlePhase()
+    if (!stopped && mailboxes.includes(rt)) {
+      rt.phase = computeMailboxPhase(rt)
       broadcastState()
     }
   }
 
-  async function stopBackgroundLoop(): Promise<void> {
-    const prevController = loopController
-    const prevTask = loopTask
-    loopController = null
-    loopTask = null
+  async function stopMailboxLoop(rt: MailboxRuntime): Promise<void> {
+    const prevController = rt.loopController
+    const prevTask = rt.loopTask
+    rt.loopController = null
+    rt.loopTask = null
 
     if (prevController) prevController.abort()
-    if (activeIdleClient) {
-      activeIdleClient.destroy()
-      activeIdleClient = null
+    if (rt.activeIdleClient) {
+      rt.activeIdleClient.destroy()
+      rt.activeIdleClient = null
     }
     if (prevTask) {
       await prevTask.catch(() => undefined)
     }
   }
 
-  async function restartBackgroundLoop(): Promise<void> {
-    await stopBackgroundLoop()
-    if (stopped) return
+  async function restartMailboxLoop(rt: MailboxRuntime): Promise<void> {
+    await stopMailboxLoop(rt)
+    if (stopped || !mailboxes.includes(rt)) return
 
-    if (!isConfigured()) {
-      phase = 'unconfigured'
+    if (!isMailboxConfigured(rt)) {
+      rt.phase = 'unconfigured'
       broadcastState()
       return
     }
-    if (!mailbox.enabled) {
-      phase = 'paused'
+    if (!rt.config.enabled) {
+      rt.phase = 'paused'
       broadcastState()
       return
     }
 
     const controller = new AbortController()
-    loopController = controller
-    loopTask = runMonitorLoop(controller.signal)
+    rt.loopController = controller
+    rt.loopTask = runMailboxMonitorLoop(rt, controller.signal)
+  }
+
+  async function stopAllLoops(): Promise<void> {
+    await Promise.all(mailboxes.map((rt) => stopMailboxLoop(rt)))
+  }
+
+  async function restartAllLoops(): Promise<void> {
+    await Promise.all(mailboxes.map((rt) => restartMailboxLoop(rt)))
+    broadcastState()
   }
 
   async function runImapReadonlyTest(candidate: MailboxConfig, pwd: string): Promise<ImapTestResult> {
@@ -965,36 +1231,51 @@ export function createMailTriggerController(
     return rawError || tr(locale, 'errGenericConnect')
   }
 
-  async function persistMailboxWithCursorReset(
-    nextMailbox: MailboxConfig,
+  /** 新增或更新指定邮箱配置、凭据及游标重置 */
+  async function upsertMailboxWithCursorReset(
+    nextConfig: MailboxConfig,
     password?: string,
     clearPassword?: boolean
-  ): Promise<void> {
+  ): Promise<MailboxRuntime> {
+    let rt = mailboxes.find((m) => m.config.id === nextConfig.id)
+    const isNew = !rt
+    if (!rt) {
+      rt = createRuntime(nextConfig)
+      mailboxes.push(rt)
+    }
+
     if (clearPassword) {
-      await orca.secrets.delete(SECRET_KEYS.password)
-      hasPassword = false
+      await orca.secrets.delete(secretKeyForMailbox(nextConfig.id)).catch(() => undefined)
+      if (nextConfig.id === DEFAULT_MIGRATED_MAILBOX_ID || mailboxes.length === 1) {
+        await orca.secrets.delete(LEGACY_SECRET_PASSWORD_KEY).catch(() => undefined)
+      }
+      rt.hasPassword = false
     } else if (typeof password === 'string' && password.length > 0) {
-      await orca.secrets.set(SECRET_KEYS.password, password)
-      hasPassword = true
+      await orca.secrets.set(secretKeyForMailbox(nextConfig.id), password)
+      rt.hasPassword = true
+    } else if (isNew) {
+      const existingPwd = await readSecretPassword(nextConfig.id)
+      rt.hasPassword = existingPwd.length > 0
     }
 
     const identityChanged =
-      nextMailbox.host !== mailbox.host ||
-      nextMailbox.username !== mailbox.username ||
-      nextMailbox.folder !== mailbox.folder
-    if (identityChanged) {
-      cursor = {
-        folder: nextMailbox.folder,
+      !isNew &&
+      (nextConfig.host !== rt.config.host ||
+        nextConfig.username !== rt.config.username ||
+        nextConfig.folder !== rt.config.folder)
+    if (identityChanged || isNew) {
+      rt.cursor = {
+        folder: nextConfig.folder,
         uidValidity: 0,
         lastUid: 0,
-        processedKeys: cursor.processedKeys
+        processedKeys: rt.cursor.processedKeys
       }
-      await persistCursor()
     }
 
-    mailbox = nextMailbox
-    lastError = null
-    await orca.storage.set(STORAGE_KEYS.mailbox, mailbox as JsonValue)
+    rt.config = nextConfig
+    rt.lastError = null
+    await Promise.all([persistMailboxes(), persistCursors()])
+    return rt
   }
 
   function registerHandlers(): void {
@@ -1014,8 +1295,8 @@ export function createMailTriggerController(
         throw createHostError('invalid_params', validation.errors.join('; '))
       }
 
-      await persistMailboxWithCursorReset(nextMailbox, input.password, input.clearPassword)
-      await restartBackgroundLoop()
+      const rt = await upsertMailboxWithCursorReset(nextMailbox, input.password, input.clearPassword)
+      await restartMailboxLoop(rt)
       return buildSnapshot()
     })
 
@@ -1039,7 +1320,7 @@ export function createMailTriggerController(
       const pwd =
         typeof input.password === 'string' && input.password.length > 0
           ? input.password
-          : ((await orca.secrets.get(SECRET_KEYS.password)) ?? '')
+          : await readSecretPassword(candidate.id)
 
       if (!pwd) {
         return {
@@ -1098,7 +1379,7 @@ export function createMailTriggerController(
       const pwd =
         typeof input.password === 'string' && input.password.length > 0
           ? input.password
-          : ((await orca.secrets.get(SECRET_KEYS.password)) ?? '')
+          : await readSecretPassword(candidate.id)
 
       if (!pwd) {
         const failTest: ImapTestResult = {
@@ -1133,8 +1414,8 @@ export function createMailTriggerController(
         ...candidate,
         enabled: input.enableOnSuccess ?? true
       })
-      await persistMailboxWithCursorReset(finalMailbox, input.password, false)
-      await restartBackgroundLoop()
+      const rt = await upsertMailboxWithCursorReset(finalMailbox, input.password, false)
+      await restartMailboxLoop(rt)
       return {
         ok: true,
         test,
@@ -1144,23 +1425,43 @@ export function createMailTriggerController(
     })
 
     orca.panels.handle('mailbox.toggle', async (input) => {
-      mailbox = { ...mailbox, enabled: Boolean(input.enabled) }
-      await orca.storage.set(STORAGE_KEYS.mailbox, mailbox as JsonValue)
-      await restartBackgroundLoop()
+      const enabled = Boolean(input.enabled)
+      if (input.id) {
+        const target = mailboxes.find((m) => m.config.id === input.id)
+        if (!target) {
+          throw createHostError('invalid_params', `Mailbox "${input.id}" not found`)
+        }
+        target.config = { ...target.config, enabled }
+        await persistMailboxes()
+        await restartMailboxLoop(target)
+      } else {
+        for (const rt of mailboxes) {
+          rt.config = { ...rt.config, enabled }
+        }
+        await persistMailboxes()
+        await restartAllLoops()
+      }
       return buildSnapshot()
     })
 
-    orca.panels.handle('mailbox.checkNow', async () => {
-      // 若正在 IDLE 长连接，临时唤醒一次单连接巡检并随后恢复监听，避免双连接冲突
-      const wasRunning = Boolean(loopTask && mailbox.enabled && isConfigured())
-      if (wasRunning) await stopBackgroundLoop()
-      try {
-        return await checkOnceStandalone()
-      } finally {
-        if (wasRunning && !stopped) {
-          await restartBackgroundLoop()
-        }
+    orca.panels.handle('mailbox.delete', async (input) => {
+      const idx = mailboxes.findIndex((m) => m.config.id === input.id)
+      if (idx < 0) {
+        throw createHostError('invalid_params', `Mailbox "${input.id}" not found`)
       }
+      const [removed] = mailboxes.splice(idx, 1)
+      await stopMailboxLoop(removed)
+      await orca.secrets.delete(secretKeyForMailbox(removed.config.id)).catch(() => undefined)
+      if (removed.config.id === DEFAULT_MIGRATED_MAILBOX_ID || mailboxes.length === 0) {
+        await orca.secrets.delete(LEGACY_SECRET_PASSWORD_KEY).catch(() => undefined)
+      }
+      await Promise.all([persistMailboxes(), persistCursors()])
+      broadcastState()
+      return buildSnapshot()
+    })
+
+    orca.panels.handle('mailbox.checkNow', async (input) => {
+      return await checkOnceStandalone(input?.id)
     })
 
     orca.panels.handle('rule.save', async (input) => {
@@ -1243,21 +1544,23 @@ export function createMailTriggerController(
     })
 
     orca.commands.register('mailTrigger.toggleListen', async () => {
-      mailbox = { ...mailbox, enabled: !mailbox.enabled }
-      await orca.storage.set(STORAGE_KEYS.mailbox, mailbox as JsonValue)
-      await restartBackgroundLoop()
-      return mailbox.enabled ? 'Mail Trigger enabled' : 'Mail Trigger paused'
+      const anyEnabled = mailboxes.some((m) => m.config.enabled)
+      const nextEnabled = !anyEnabled
+      for (const rt of mailboxes) {
+        rt.config = { ...rt.config, enabled: nextEnabled }
+      }
+      await persistMailboxes()
+      await restartAllLoops()
+      return nextEnabled ? 'Mail Trigger enabled' : 'Mail Trigger paused'
     })
 
     orca.commands.register('mailTrigger.checkNow', async () => {
-      const wasRunning = Boolean(loopTask && mailbox.enabled && isConfigured())
-      if (wasRunning) await stopBackgroundLoop()
       try {
         const res = await checkOnceStandalone()
         if (res.error) return `Mail check failed: ${res.error}`
         return `Checked mail: ${res.matchedCount} matched, ${res.dispatchedCount} dispatched, ${res.skippedCount} skipped`
-      } finally {
-        if (wasRunning && !stopped) await restartBackgroundLoop()
+      } catch (err) {
+        return `Mail check failed: ${err instanceof Error ? err.message : String(err)}`
       }
     })
 
@@ -1273,11 +1576,11 @@ export function createMailTriggerController(
       await loadPersistedState()
       await refreshHostContext()
       registerHandlers()
-      await restartBackgroundLoop()
+      await restartAllLoops()
     },
     async stop() {
       stopped = true
-      await stopBackgroundLoop()
+      await stopAllLoops()
       await orca.host
         .call('statusBar.update', { id: STATUS_BAR_ID, visible: false })
         .catch(() => undefined)
@@ -1286,8 +1589,8 @@ export function createMailTriggerController(
       await refreshHostContext()
       return buildSnapshot()
     },
-    async checkNow() {
-      return checkOnceStandalone()
+    async checkNow(mailboxId?: string) {
+      return checkOnceStandalone(mailboxId)
     }
   }
 }

@@ -287,5 +287,66 @@ export default defineCheck({
       'project.list': { projects: SAMPLE_PROJECTS, truncated: false },
       'workspace.list': { workspaces: [], truncated: false }
     }
+  },
+  multiMailboxView: {
+    persisted: {
+      plugin: {
+        'mail-trigger.tab': 'mailbox',
+        'mail-trigger.locale': 'zh-CN'
+      }
+    },
+    secrets: {
+      'imap.password.mb-work': 'check-only-placeholder',
+      'imap.password.mb-gh': 'check-only-placeholder'
+    },
+    storage: {
+      'mailboxes.list': [
+        {
+          id: 'mb-work',
+          label: '公司企业邮',
+          enabled: false,
+          preset: 'qiyealiyun',
+          host: 'imap.qiye.aliyun.com',
+          port: 993,
+          tlsMode: 'tls',
+          username: 'ops@company.com',
+          folder: 'INBOX',
+          pollIntervalSec: 60,
+          maxConcurrent: 3,
+          sendImapId: true,
+          allowSelfSignedCert: false
+        },
+        {
+          id: 'mb-gh',
+          label: 'GitHub 个人邮箱',
+          enabled: false,
+          preset: '163',
+          host: 'imap.163.com',
+          port: 993,
+          tlsMode: 'tls',
+          username: 'dev@163.com',
+          folder: 'INBOX',
+          pollIntervalSec: 60,
+          maxConcurrent: 2,
+          sendImapId: true,
+          allowSelfSignedCert: false
+        }
+      ],
+      'rules.list': [
+        { ...SAMPLE_RULE, mailboxId: 'mb-work' },
+        {
+          ...SAMPLE_RULE,
+          id: 'rule-gh',
+          name: 'GitHub OSS Triage',
+          mailboxId: 'mb-gh',
+          allowedSenders: ['notifications@github.com'],
+          subjectKeywords: ['[dengsixue-stack/mail-trigger]']
+        }
+      ]
+    },
+    results: {
+      'project.list': { projects: SAMPLE_PROJECTS, truncated: false },
+      'workspace.list': { workspaces: [], truncated: false }
+    }
   }
 })

@@ -15,7 +15,8 @@
 - **모든 IMAP 제공자 호환**: Gmail, Outlook / Microsoft 365, iCloud Mail, QQ 메일, NetEase 163 / 126, Alibaba Enterprise Mail / Aliyun Mail, Tencent Enterprise Mail, Feishu / Lark Mail, NetEase Enterprise Mail, Fastmail, Zoho, Yahoo 및 사용자 지정 `IMAP` 기본 지원.
 - **RFC 3501 + IDLE + RFC 2971 ID**: 순수 TypeScript `IMAP` 클라이언트를 내장해 `IDLE` 실시간 푸시(지수 백오프 재연결 및 폴링 폴백 포함)를 우선 사용하며, 163/126/QQ의 `Unsafe Login` 방지를 위한 `RFC 2971 ID` 핸드셰이크를 자동 전송합니다. 또한 읽기 전용 `EXAMINE` 및 `BODY.PEEK[]`만 사용하여 메일의 읽음 상태를 변경하지 않습니다.
 - **완벽한 다국어 인코딩(CJK) 및 MIME 첨부파일 파싱**: `RFC 2047`, `RFC 2231`, `UTF-8`, `GB18030 / GBK / GB2312`, `Big5`, `base64`, `quoted-printable` 및 HTML 폴백 본문을 네이티브 디코딩하며, 경로 검증을 거친 첨부파일을 임시 폴더에 저장하고 프롬프트에 연결합니다.
-- **다중 프로젝트 라우팅 규칙**: 순서대로 첫 번째 일치 규칙을 적용합니다. Orca 저장소별로 발신자 허용 목록, 제목/본문 키워드, 중복 제거 정규식, 기준 브랜치, Agent 및 사용자 지정 프롬프트 템플릿을 설정할 수 있으며 패널 내 **Dry-Run 테스트**를 제공합니다.
+- **다중 메일함 독립 수신 및 라우팅**: 회사·개인용 여러 `IMAP` 메일함을 동시에 연결할 수 있으며, 각 메일함은 독립된 `IDLE` 루프, `UID` 커서, 동시 실행 상한 및 OS 키체인 키(`imap.password.<id>`)를 유지합니다.
+- **다중 프로젝트 라우팅 규칙**: 순서대로 첫 번째 일치 규칙을 적용합니다. Orca 저장소별로 수신 메일함, 발신자 허용 목록, 제목/본문 키워드, 중복 제거 정규식, 기준 브랜치, Agent 및 사용자 지정 프롬프트 템플릿을 설정할 수 있으며 패널 내 **Dry-Run 테스트**를 제공합니다.
 - **중복 제거 및 동시성 보호**: 최초 활성화 시 기존 누적 메일을 건너뛰며, 정규식 캡처 그룹(예: `ISSUE-(\d+)`), `Message-ID` 및 기존 워크스페이스 확인으로 중복 생성을 막고 최대 동시 실행 수를 제한합니다.
 - **기본 보안 설계**:
   - 비밀번호는 오직 OS 키체인(`secrets:own`)에만 암호화 저장되며 평문 `orca.storage`에 남지 않습니다.

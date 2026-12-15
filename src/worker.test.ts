@@ -291,6 +291,8 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
     // 3. 保存邮箱设置（enabled=false 下先手动验证并测试密钥不落普通 storage）
     const snapAfterMailbox = await tw.request('mailbox.save', {
       mailbox: {
+        id: 'mb-primary',
+        label: 'Acme Ops',
         enabled: false,
         preset: 'custom',
         host: '127.0.0.1',
@@ -305,8 +307,9 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
       },
       password: 'top-secret-password'
     })
-    assert.equal(snapAfterMailbox.hasPassword, true)
-    assert.equal(host.data().secrets['imap.password'], 'top-secret-password')
+    assert.equal(snapAfterMailbox.mailboxes.length, 1)
+    assert.equal(snapAfterMailbox.mailboxes[0].hasPassword, true)
+    assert.equal(host.data().secrets['imap.password.mb-primary'], 'top-secret-password')
     assert.equal(
       JSON.stringify(host.data().storage).includes('top-secret-password'),
       false,
@@ -314,10 +317,10 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
     )
 
     // 4. 首次检查仅对齐游标（lastUid=10），不派发历史邮件
-    const firstCheck = await tw.request('mailbox.checkNow')
+    const firstCheck = await tw.request('mailbox.checkNow', {})
     assert.equal(firstCheck.error, null)
     assert.equal(firstCheck.dispatchedCount, 0)
-    assert.equal(firstCheck.snapshot.cursor.lastUid, 10)
+    assert.equal(firstCheck.snapshot.mailboxes[0].cursor.lastUid, 10)
 
     // 5. 新邮件 UID=11 到达，带附件并命中规则 -> 创建工作区 & 保存附件 & 提示通知
     server.pushMail({
@@ -331,7 +334,7 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
         attachmentBody: 'Stack frame #0 order.ts:88'
       })
     })
-    const secondCheck = await tw.request('mailbox.checkNow')
+    const secondCheck = await tw.request('mailbox.checkNow', {})
     assert.equal(secondCheck.matchedCount, 1)
     assert.equal(secondCheck.dispatchedCount, 1)
     assert.equal(secondCheck.snapshot.tasks.length, 1)
@@ -361,7 +364,7 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
         body: 'Follow-up details'
       })
     })
-    const thirdCheck = await tw.request('mailbox.checkNow')
+    const thirdCheck = await tw.request('mailbox.checkNow', {})
     assert.equal(thirdCheck.skippedCount, 1)
     assert.equal(thirdCheck.dispatchedCount, 0)
     assert.equal(createdWorkspaceCount, 1)
@@ -376,15 +379,15 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
         body: 'Pool exhausted'
       })
     })
-    const throttledCheck = await tw.request('mailbox.checkNow')
+    const throttledCheck = await tw.request('mailbox.checkNow', {})
     assert.equal(throttledCheck.dispatchedCount, 0)
-    assert.equal(throttledCheck.snapshot.cursor.lastUid, 12)
+    assert.equal(throttledCheck.snapshot.mailboxes[0].cursor.lastUid, 12)
 
     // 释放 ws-1 为 done 后，再次巡检即成功派发 UID=13
     currentWorkspaces[0].status.state = 'done'
-    const resumedCheck = await tw.request('mailbox.checkNow')
+    const resumedCheck = await tw.request('mailbox.checkNow', {})
     assert.equal(resumedCheck.dispatchedCount, 1)
-    assert.equal(resumedCheck.snapshot.cursor.lastUid, 13)
+    assert.equal(resumedCheck.snapshot.mailboxes[0].cursor.lastUid, 13)
     assert.equal(createdWorkspaceCount, 2)
 
     // 8. 测试无 Agent 规则（仅建工作区，不传入 prompt，防止触发宿主 prompt requires agent）
@@ -407,7 +410,7 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
         body: 'Create branch only'
       })
     })
-    const noAgentCheck = await tw.request('mailbox.checkNow')
+    const noAgentCheck = await tw.request('mailbox.checkNow', {})
     assert.equal(noAgentCheck.dispatchedCount, 1)
     const allCreateCalls = host.callsOf('workspace.create') as Array<Record<string, unknown>>
     const lastCreate = allCreateCalls[allCreateCalls.length - 1]
@@ -421,6 +424,8 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
 
     const failedConnect = await tw.request('mailbox.connectAndSave', {
       mailbox: {
+        id: 'mb-primary',
+        label: 'Acme Ops',
         enabled: false,
         preset: 'custom',
         host: '127.0.0.1',
@@ -437,10 +442,12 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
       enableOnSuccess: true
     })
     assert.equal(failedConnect.ok, true)
-    assert.equal(failedConnect.snapshot.mailbox.enabled, true)
+    assert.equal(failedConnect.snapshot.mailboxes[0].config.enabled, true)
 
     const missingPwdFail = await tw.request('mailbox.connectAndSave', {
       mailbox: {
+        id: 'mb-missing',
+        label: '',
         enabled: false,
         preset: 'custom',
         host: '',
@@ -468,5 +475,203 @@ test('worker configures secrets securely, validates rules, seeds cursor, dispatc
     for (const dir of attachmentDirsToCleanup) {
       await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
     }
+  }
+})
+
+test('worker migrates legacy single mailbox and isolates cursors, secrets, and rule routing across multiple mailboxes', async () => {
+  const workServer = await startWorkerMockImapServer([
+    {
+      uid: 50,
+      raw: makeRawEmail({
+        messageId: '<work-50@company.com>',
+        from: 'zentao@company.com',
+        subject: '[Work] Old ticket',
+        body: 'Legacy'
+      })
+    }
+  ])
+  const githubServer = await startWorkerMockImapServer([
+    {
+      uid: 100,
+      raw: makeRawEmail({
+        messageId: '<gh-100@github.com>',
+        from: 'notifications@github.com',
+        subject: '[user/repo] Old issue',
+        body: 'Legacy'
+      })
+    }
+  ])
+
+  const host = mockHost({
+    secrets: {
+      'imap.password': 'work-legacy-pwd'
+    },
+    storage: {
+      'mailbox.config': {
+        enabled: false,
+        preset: 'custom',
+        host: '127.0.0.1',
+        port: workServer.port,
+        tlsMode: 'plain',
+        username: 'work@company.com',
+        folder: 'INBOX',
+        pollIntervalSec: 60,
+        maxConcurrent: 2,
+        sendImapId: true,
+        allowSelfSignedCert: false
+      },
+      'cursor.state': {
+        folder: 'INBOX',
+        uidValidity: 888,
+        lastUid: 50,
+        processedKeys: []
+      }
+    },
+    results: {
+      'project.list': {
+        projects: [
+          {
+            id: 'proj-work',
+            name: 'company-app',
+            kind: 'git',
+            hostId: 'local',
+            path: '/repos/company-app'
+          },
+          {
+            id: 'proj-oss',
+            name: 'mail-trigger',
+            kind: 'git',
+            hostId: 'local',
+            path: '/repos/mail-trigger'
+          }
+        ],
+        truncated: false
+      },
+      'workspace.list': { workspaces: [], truncated: false },
+      'workspace.create': (params: { name?: string }) => ({
+        workspaceId: `ws-${params.name ?? 'new'}`,
+        terminalId: 'term-1'
+      })
+    }
+  })
+
+  const tw = await mountWorker(workerModule, { host })
+  try {
+    // 1. 验证旧版单邮箱配置与密钥已自动迁移至多邮箱结构
+    const initialSnap = await tw.request('state.get')
+    assert.equal(initialSnap.mailboxes.length, 1)
+    assert.equal(initialSnap.mailboxes[0].config.id, 'mb-default')
+    assert.equal(initialSnap.mailboxes[0].hasPassword, true)
+    assert.equal(initialSnap.mailboxes[0].cursor.lastUid, 50)
+    assert.equal(host.data().secrets['imap.password.mb-default'], 'work-legacy-pwd')
+
+    // 2. 添加第二个邮箱（个人邮箱收 GitHub）
+    const afterSecond = await tw.request('mailbox.save', {
+      mailbox: {
+        id: 'mb-github',
+        label: 'GitHub Personal',
+        enabled: false,
+        preset: 'custom',
+        host: '127.0.0.1',
+        port: githubServer.port,
+        tlsMode: 'plain',
+        username: 'me@163.com',
+        folder: 'INBOX',
+        pollIntervalSec: 60,
+        maxConcurrent: 2,
+        sendImapId: true,
+        allowSelfSignedCert: false
+      },
+      password: 'github-mailbox-pwd'
+    })
+    assert.equal(afterSecond.mailboxes.length, 2)
+    assert.equal(host.data().secrets['imap.password.mb-github'], 'github-mailbox-pwd')
+
+    // 首次巡检 mb-github 对齐 UID 100
+    const initGh = await tw.request('mailbox.checkNow', { id: 'mb-github' })
+    assert.equal(initGh.snapshot.mailboxes[1].cursor.lastUid, 100)
+
+    // 3. 保存两条规则：rule-gh 仅监听 mb-github，rule-work 仅监听 mb-default
+    await tw.request('rule.save', {
+      rule: {
+        id: 'rule-gh',
+        name: 'GitHub Repo',
+        enabled: true,
+        mailboxId: 'mb-github',
+        projectId: 'proj-oss',
+        projectName: 'mail-trigger',
+        hostId: 'local',
+        baseBranch: 'main',
+        agent: 'claude',
+        executionMode: 'plan-first',
+        openWorkspace: false,
+        allowedSenders: ['notifications@github.com'],
+        subjectKeywords: ['[user/repo]'],
+        bodyKeywords: [],
+        dedupRegex: '',
+        promptTemplate: ''
+      }
+    })
+    await tw.request('rule.save', {
+      rule: {
+        id: 'rule-work',
+        name: 'Company Zentao',
+        enabled: true,
+        mailboxId: 'mb-default',
+        projectId: 'proj-work',
+        projectName: 'company-app',
+        hostId: 'local',
+        baseBranch: 'main',
+        agent: 'codex',
+        executionMode: 'plan-first',
+        openWorkspace: false,
+        allowedSenders: ['zentao@company.com'],
+        subjectKeywords: [],
+        bodyKeywords: [],
+        dedupRegex: '',
+        promptTemplate: ''
+      }
+    })
+
+    // 4. 在公司邮箱投递一封发件人为 notifications@github.com 的邮件：不应命中绑定 mb-github 的规则
+    workServer.pushMail({
+      uid: 51,
+      raw: makeRawEmail({
+        messageId: '<wrong-box@github.com>',
+        from: 'notifications@github.com',
+        subject: '[user/repo] Should not match work box',
+        body: 'Cross-mailbox isolation check'
+      })
+    })
+    const checkWorkOnly = await tw.request('mailbox.checkNow', { id: 'mb-default' })
+    assert.equal(checkWorkOnly.dispatchedCount, 0)
+    assert.equal(checkWorkOnly.snapshot.mailboxes[0].cursor.lastUid, 51)
+
+    // 5. 在个人邮箱投递真正的 GitHub 通知：应准确命中并标注来源邮箱 GitHub Personal
+    githubServer.pushMail({
+      uid: 101,
+      raw: makeRawEmail({
+        messageId: '<real-gh@github.com>',
+        from: 'notifications@github.com',
+        subject: '[user/repo] Issue #12 Multi-mailbox',
+        body: 'Please support multi-mailbox'
+      })
+    })
+    const checkAll = await tw.request('mailbox.checkNow', {})
+    assert.equal(checkAll.dispatchedCount, 1)
+    assert.equal(checkAll.snapshot.tasks[0].mailboxId, 'mb-github')
+    assert.equal(checkAll.snapshot.tasks[0].mailboxLabel, 'GitHub Personal')
+    assert.equal(checkAll.snapshot.tasks[0].projectName, 'mail-trigger')
+
+    // 6. 删除 mb-github：仅移除该邮箱与对应钥匙串密码，不影响 mb-default
+    const afterDelete = await tw.request('mailbox.delete', { id: 'mb-github' })
+    assert.equal(afterDelete.mailboxes.length, 1)
+    assert.equal(afterDelete.mailboxes[0].config.id, 'mb-default')
+    assert.equal(host.data().secrets['imap.password.mb-github'], undefined)
+    assert.equal(host.data().secrets['imap.password.mb-default'], 'work-legacy-pwd')
+  } finally {
+    await tw.deactivate()
+    await workServer.close()
+    await githubServer.close()
   }
 })

@@ -1,8 +1,8 @@
 /**
- * Mail Trigger 原生 Orca Components 面板（无构建步骤）
+ * Mail Trigger 原生 Orca Components 面板（多邮箱架构，无构建步骤）
  *
  * 严格遵循 Orca 组件面板规范：仅使用 atom/read/set 状态管理，
- * 不使用 React Hooks 或 DOM API，支持 8 种界面语言随时切换。
+ * 不使用 React Hooks 或 DOM API，支持多邮箱独立维护、规则按邮箱路由与 8 种界面语言切换。
  */
 import {
   atom,
@@ -64,6 +64,7 @@ import {
   type ImapTestResult,
   type MailboxConfig,
   type MailboxDiscoveryResult,
+  type MailboxSnapshot,
   type MailPhase,
   type PluginSnapshot,
   type ProviderPresetId,
@@ -73,6 +74,7 @@ import {
 } from './types.ts'
 
 const DEFAULT_AGENT_SENTINEL = '__default__'
+const ANY_MAILBOX_SENTINEL = '__any__'
 
 type TabId = 'tasks' | 'rules' | 'mailbox'
 type FeedbackState = { tone: Tone; text: string } | null
@@ -91,9 +93,13 @@ const taskSearchAtom = atom('')
 const taskRuleFilterAtom = atom('__all__')
 const taskStatusFilterAtom = atom<TaskStatusFilter>('all')
 
-// 邮箱表单草稿状态
+// 邮箱列表与表单草稿状态
+const editingMailboxIdAtom = atom<string | null>(null)
 const mailboxDirtyAtom = atom(false)
+const mbIdAtom = atom('')
+const mbLabelAtom = atom('')
 const mbEnabledAtom = atom(false)
+const mbHasSavedPasswordAtom = atom(false)
 const mbPresetAtom = atom<ProviderPresetId>('custom')
 const mbHostAtom = atom('')
 const mbPortAtom = atom('993')
@@ -115,6 +121,7 @@ const editingRuleIdAtom = atom<string | null>(null)
 const rIdAtom = atom('')
 const rNameAtom = atom('')
 const rEnabledAtom = atom(true)
+const rMailboxIdAtom = atom('')
 const rProjectIdAtom = atom('')
 const rBaseBranchAtom = atom('')
 const rAgentAtom = atom('claude')
@@ -150,8 +157,33 @@ function parseTokenList(raw: string): string[] {
     .filter(Boolean)
 }
 
-function seedMailboxDraft(mb: MailboxConfig): void {
+function getMailboxDisplay(cfg: Pick<MailboxConfig, 'id' | 'label' | 'username' | 'host'>): string {
+  return cfg.label.trim() || cfg.username.trim() || cfg.host.trim() || cfg.id
+}
+
+function createEmptyMailboxConfig(): MailboxConfig {
+  return {
+    id: `mb-${Date.now().toString(36)}`,
+    label: '',
+    enabled: true,
+    preset: 'custom',
+    host: '',
+    port: 993,
+    tlsMode: 'tls',
+    username: '',
+    folder: 'INBOX',
+    pollIntervalSec: 60,
+    maxConcurrent: 3,
+    sendImapId: true,
+    allowSelfSignedCert: false
+  }
+}
+
+function seedMailboxDraft(mb: MailboxConfig, hasPassword: boolean): void {
+  set(mbIdAtom, mb.id)
+  set(mbLabelAtom, mb.label)
   set(mbEnabledAtom, mb.enabled)
+  set(mbHasSavedPasswordAtom, hasPassword)
   set(mbPresetAtom, mb.preset)
   set(mbHostAtom, mb.host)
   set(mbPortAtom, String(mb.port))
@@ -164,16 +196,59 @@ function seedMailboxDraft(mb: MailboxConfig): void {
   set(mbAllowSelfSignedAtom, mb.allowSelfSignedCert)
 }
 
+function openNewMailboxEditor(): void {
+  const empty = createEmptyMailboxConfig()
+  set(editingMailboxIdAtom, '__new__')
+  set(mailboxDirtyAtom, false)
+  seedMailboxDraft(empty, false)
+  set(mbPasswordAtom, '')
+  set(discoveryAtom, null)
+  set(testResultAtom, null)
+  set(friendlyErrorAtom, null)
+  set(advancedOpenAtom, false)
+  set(feedbackAtom, null)
+}
+
+function openExistingMailboxEditor(mb: MailboxSnapshot): void {
+  set(editingMailboxIdAtom, mb.config.id)
+  set(mailboxDirtyAtom, false)
+  seedMailboxDraft(mb.config, mb.hasPassword)
+  set(mbPasswordAtom, '')
+  set(discoveryAtom, null)
+  set(testResultAtom, null)
+  set(friendlyErrorAtom, null)
+  set(advancedOpenAtom, false)
+  set(feedbackAtom, null)
+}
+
 function applySnapshot(snap: PluginSnapshot, forceSeedMailbox = false): void {
   set(snapshotAtom, snap)
-  if (forceSeedMailbox || !read(mailboxDirtyAtom)) {
-    seedMailboxDraft(snap.mailbox)
-    if (forceSeedMailbox) set(mailboxDirtyAtom, false)
+  const editingId = read(editingMailboxIdAtom)
+
+  if (snap.mailboxes.length === 0) {
+    if (forceSeedMailbox || (!read(mailboxDirtyAtom) && editingId !== '__new__')) {
+      seedMailboxDraft(createEmptyMailboxConfig(), false)
+      set(mailboxDirtyAtom, false)
+    }
+    return
+  }
+
+  if (editingId && editingId !== '__new__') {
+    const matched = snap.mailboxes.find((m) => m.config.id === editingId)
+    if (!matched) {
+      set(editingMailboxIdAtom, null)
+      set(mailboxDirtyAtom, false)
+    } else if (forceSeedMailbox || !read(mailboxDirtyAtom)) {
+      seedMailboxDraft(matched.config, matched.hasPassword)
+      if (forceSeedMailbox) set(mailboxDirtyAtom, false)
+    }
   }
 }
 
 function collectMailboxFromDraft(): MailboxConfig {
   return {
+    id: read(mbIdAtom).trim() || `mb-${Date.now().toString(36)}`,
+    label: read(mbLabelAtom).trim(),
     enabled: read(mbEnabledAtom),
     preset: read(mbPresetAtom),
     host: read(mbHostAtom).trim(),
@@ -207,6 +282,7 @@ function openNewRuleEditor(snap: PluginSnapshot | null): void {
   set(rIdAtom, `rule-${Date.now().toString(36)}`)
   set(rNameAtom, '')
   set(rEnabledAtom, true)
+  set(rMailboxIdAtom, '')
   set(rProjectIdAtom, defaultProject?.id ?? '')
   set(rBaseBranchAtom, '')
   set(rAgentAtom, 'claude')
@@ -226,6 +302,7 @@ function openExistingRuleEditor(rule: TriggerRule): void {
   set(rIdAtom, rule.id)
   set(rNameAtom, rule.name)
   set(rEnabledAtom, rule.enabled)
+  set(rMailboxIdAtom, rule.mailboxId ?? '')
   set(rProjectIdAtom, rule.projectId)
   set(rBaseBranchAtom, rule.baseBranch)
   set(rAgentAtom, rule.agent ? rule.agent : DEFAULT_AGENT_SENTINEL)
@@ -249,6 +326,7 @@ function collectRuleFromDraft(snap: PluginSnapshot | null): TriggerRule {
     id: read(rIdAtom).trim() || `rule-${Date.now().toString(36)}`,
     name: read(rNameAtom).trim(),
     enabled: read(rEnabledAtom),
+    mailboxId: read(rMailboxIdAtom).trim(),
     projectId,
     projectName: matchedProj?.name ?? projectId,
     hostId: matchedProj?.hostId ?? null,
@@ -276,20 +354,20 @@ async function refreshSnapshot(): Promise<void> {
   }
 }
 
-async function toggleListening(): Promise<void> {
+async function toggleAllMailboxes(): Promise<void> {
   const snap = read(snapshotAtom)
   if (!snap) return
   const loc = currentLocale()
+  const anyEnabled = snap.mailboxes.some((m) => m.config.enabled)
   set(busyAtom, 'toggle')
   set(feedbackAtom, null)
   try {
-    const next = await plugin.request('mailbox.toggle', { enabled: !snap.mailbox.enabled })
+    const next = await plugin.request('mailbox.toggle', { enabled: !anyEnabled })
     applySnapshot(next, true)
+    const nowAnyEnabled = next.mailboxes.some((m) => m.config.enabled)
     set(feedbackAtom, {
       tone: 'accent',
-      text: next.mailbox.enabled
-        ? tr(loc, 'msgListeningStarted')
-        : tr(loc, 'msgListeningPaused')
+      text: nowAnyEnabled ? tr(loc, 'msgListeningStarted') : tr(loc, 'msgListeningPaused')
     })
   } catch (err) {
     set(feedbackAtom, { tone: 'danger', text: formatError(err) })
@@ -298,12 +376,44 @@ async function toggleListening(): Promise<void> {
   }
 }
 
-async function runCheckNow(): Promise<void> {
-  const loc = currentLocale()
-  set(busyAtom, 'check')
+async function toggleSingleMailbox(id: string, enabled: boolean): Promise<void> {
+  set(busyAtom, `toggle:${id}`)
   set(feedbackAtom, null)
   try {
-    const res = await plugin.request('mailbox.checkNow')
+    const next = await plugin.request('mailbox.toggle', { id, enabled })
+    applySnapshot(next, true)
+  } catch (err) {
+    set(feedbackAtom, { tone: 'danger', text: formatError(err) })
+  } finally {
+    set(busyAtom, null)
+  }
+}
+
+async function deleteMailboxById(id: string): Promise<void> {
+  const loc = currentLocale()
+  set(busyAtom, `delete:${id}`)
+  set(feedbackAtom, null)
+  try {
+    const next = await plugin.request('mailbox.delete', { id })
+    if (read(editingMailboxIdAtom) === id) {
+      set(editingMailboxIdAtom, null)
+      set(mailboxDirtyAtom, false)
+    }
+    applySnapshot(next, true)
+    set(feedbackAtom, { tone: 'accent', text: tr(loc, 'msgMailboxDeleted') })
+  } catch (err) {
+    set(feedbackAtom, { tone: 'danger', text: formatError(err) })
+  } finally {
+    set(busyAtom, null)
+  }
+}
+
+async function runCheckNow(mailboxId?: string): Promise<void> {
+  const loc = currentLocale()
+  set(busyAtom, mailboxId ? `check:${mailboxId}` : 'check')
+  set(feedbackAtom, null)
+  try {
+    const res = await plugin.request('mailbox.checkNow', mailboxId ? { id: mailboxId } : {})
     applySnapshot(res.snapshot)
     if (res.error) {
       set(feedbackAtom, { tone: 'danger', text: res.error })
@@ -432,6 +542,8 @@ async function connectAndSaveMailbox(): Promise<void> {
     }
     set(mbPasswordAtom, '')
     set(mailboxDirtyAtom, false)
+    set(mbHasSavedPasswordAtom, true)
+    set(editingMailboxIdAtom, draft.id)
     applySnapshot(res.snapshot, true)
     set(feedbackAtom, {
       tone: 'success',
@@ -458,6 +570,7 @@ async function saveMailboxConfig(): Promise<void> {
     )
     set(mbPasswordAtom, '')
     set(mailboxDirtyAtom, false)
+    set(editingMailboxIdAtom, draft.id)
     applySnapshot(next, true)
     set(feedbackAtom, {
       tone: 'success',
@@ -482,6 +595,7 @@ async function clearSavedPassword(): Promise<void> {
     })
     set(mbPasswordAtom, '')
     set(mailboxDirtyAtom, false)
+    set(mbHasSavedPasswordAtom, false)
     applySnapshot(next, true)
     set(feedbackAtom, {
       tone: 'warning',
@@ -625,6 +739,8 @@ export function setup(ctx: PanelContext): void {
   const gen = ++setupGeneration
   set(loadingAtom, true)
   set(feedbackAtom, null)
+  set(editingMailboxIdAtom, null)
+  set(editingRuleIdAtom, null)
   set(testResultAtom, null)
   set(dryResultAtom, null)
   set(discoveryAtom, null)
@@ -666,7 +782,8 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
       task.subject.toLowerCase().includes(search) ||
       task.sender.toLowerCase().includes(search) ||
       task.ruleName.toLowerCase().includes(search) ||
-      task.projectName.toLowerCase().includes(search)
+      task.projectName.toLowerCase().includes(search) ||
+      (task.mailboxLabel ?? '').toLowerCase().includes(search)
     )
   }
 
@@ -778,7 +895,15 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
           }
         >
           {isUnconfigured ? (
-            <Button size="sm" variant="solid" tone="accent" onPress={() => set(activeTab, 'mailbox')}>
+            <Button
+              size="sm"
+              variant="solid"
+              tone="accent"
+              onPress={() => {
+                set(activeTab, 'mailbox')
+                openNewMailboxEditor()
+              }}
+            >
               {tr(loc, 'ctaSetupMailbox')}
             </Button>
           ) : hasNoRules ? (
@@ -845,7 +970,9 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
                 ) : null}
 
                 <Text size="xs" muted truncate>
-                  {`${task.sender} → ${task.projectName || task.projectId}`}
+                  {`${task.mailboxLabel ? `[${task.mailboxLabel}] ` : ''}${task.sender} → ${
+                    task.projectName || task.projectId
+                  }`}
                 </Text>
 
                 <Row justify="between" align="center" wrap gap="xs">
@@ -885,6 +1012,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
                 <Collapsible title={tr(loc, 'techDetailsTitle')}>
                   <KeyValue
                     items={[
+                      { label: tr(loc, 'mailboxFieldLabel'), value: task.mailboxLabel || task.mailboxId || '-', code: true },
                       { label: 'UID', value: task.uid, code: true },
                       { label: tr(loc, 'dedupKeyLabel'), value: task.dedupKey, code: true },
                       { label: tr(loc, 'workspaceLabel'), value: task.workspaceName ?? '-', code: true },
@@ -904,6 +1032,24 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
 function renderRuleEditor(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
   const isNew = read(editingRuleIdAtom) === '__new__'
   const selectedProjId = read(rProjectIdAtom)
+  const selectedMailboxId = read(rMailboxIdAtom).trim()
+
+  const mailboxOptions = [
+    { value: ANY_MAILBOX_SENTINEL, label: tr(loc, 'allMailboxesOption') },
+    ...snap.mailboxes.map((mb) => ({
+      value: mb.config.id,
+      label:
+        mb.config.label && mb.config.username && mb.config.label !== mb.config.username
+          ? `${mb.config.label} (${mb.config.username})`
+          : getMailboxDisplay(mb.config)
+    }))
+  ]
+  if (selectedMailboxId && !snap.mailboxes.some((m) => m.config.id === selectedMailboxId)) {
+    mailboxOptions.push({
+      value: selectedMailboxId,
+      label: `${selectedMailboxId} (${tr(loc, 'mailboxDeletedSuffix')})`
+    })
+  }
 
   const projectOptions = snap.projects.map((p) => ({
     value: p.id,
@@ -973,16 +1119,31 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null, loc: UiLoca
         />
       </Field>
 
-      <Field label={tr(loc, 'targetProjectLabel')} required>
-        <Select
-          label={tr(loc, 'targetProjectLabel')}
-          labelHidden
-          value={selectedProjId}
-          disabled={snap.projects.length === 0}
-          options={projectOptions}
-          onChange={(v) => set(rProjectIdAtom, v)}
-        />
-      </Field>
+      <Row gap="xs">
+        <Box grow>
+          <Field label={tr(loc, 'targetProjectLabel')} required>
+            <Select
+              label={tr(loc, 'targetProjectLabel')}
+              labelHidden
+              value={selectedProjId}
+              disabled={snap.projects.length === 0}
+              options={projectOptions}
+              onChange={(v) => set(rProjectIdAtom, v)}
+            />
+          </Field>
+        </Box>
+        <Box grow>
+          <Field label={tr(loc, 'sourceMailboxLabel')}>
+            <Select
+              label={tr(loc, 'sourceMailboxLabel')}
+              labelHidden
+              value={selectedMailboxId || ANY_MAILBOX_SENTINEL}
+              options={mailboxOptions}
+              onChange={(v) => set(rMailboxIdAtom, v === ANY_MAILBOX_SENTINEL ? '' : v)}
+            />
+          </Field>
+        </Box>
+      </Row>
 
       <Row gap="xs">
         <Box grow>
@@ -1184,10 +1345,12 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
 
   return (
     <Stack gap="sm">
-      <Row justify="between" align="center">
-        <Text size="xs" muted>
-          {tr(loc, 'rulesHelpText')}
-        </Text>
+      <Row justify="between" align="center" gap="xs">
+        <Box grow>
+          <Text size="xs" muted>
+            {tr(loc, 'rulesHelpText')}
+          </Text>
+        </Box>
         <Button
           variant="solid"
           tone="accent"
@@ -1212,92 +1375,106 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale
         </EmptyState>
       ) : (
         <Stack gap="xs">
-          {snap.rules.map((rule) => (
-            <Box
-              key={rule.id}
-              border={rule.enabled ? 'accent' : true}
-              radius="md"
-              padding="sm"
-              background={rule.enabled ? 'card' : 'muted'}
-              gap="xs"
-            >
-              <Row justify="between" align="center" gap="xs">
-                <Row gap="xs" align="center" wrap>
-                  <Text weight="semibold" size="sm" truncate>
-                    {rule.name}
-                  </Text>
-                  <Badge tone={rule.enabled ? 'success' : 'neutral'}>
-                    {rule.enabled ? tr(loc, 'ruleActiveBadge') : tr(loc, 'ruleOffBadge')}
-                  </Badge>
-                </Row>
-                <Switch
-                  label={tr(loc, 'enableRuleAria', { name: rule.name })}
-                  checked={rule.enabled}
-                  disabled={busy !== null}
-                  onChange={(c) => void toggleRuleEnabled(rule.id, c)}
-                />
-              </Row>
+          {snap.rules.map((rule) => {
+            const boundMailbox = rule.mailboxId
+              ? snap.mailboxes.find((m) => m.config.id === rule.mailboxId)
+              : undefined
+            const mailboxBadgeText = !rule.mailboxId
+              ? tr(loc, 'anyMailboxBadge')
+              : boundMailbox
+                ? getMailboxDisplay(boundMailbox.config)
+                : `${rule.mailboxId} (${tr(loc, 'mailboxDeletedSuffix')})`
 
+            return (
               <Box
-                background={rule.enabled ? 'muted' : 'card'}
-                radius="sm"
-                padding="xs"
+                key={rule.id}
+                border={rule.enabled ? 'accent' : true}
+                radius="md"
+                padding="sm"
+                background={rule.enabled ? 'card' : 'muted'}
                 gap="xs"
               >
-                <Text size="xs" muted>
-                  {`${tr(loc, 'whenFrom')} ${rule.allowedSenders.join(', ') || '-'}${
-                    rule.subjectKeywords.length > 0
-                      ? ` · ${tr(loc, 'subjectContains')} [${rule.subjectKeywords.join(' + ')}]`
-                      : ''
-                  }${
-                    rule.bodyKeywords.length > 0
-                      ? ` · ${tr(loc, 'bodyContains')} [${rule.bodyKeywords.join(' + ')}]`
-                      : ''
-                  }`}
-                </Text>
-                <Row gap="xs" wrap align="center">
+                <Row justify="between" align="center" gap="xs">
+                  <Row gap="xs" align="center" wrap>
+                    <Text weight="semibold" size="sm" truncate>
+                      {rule.name}
+                    </Text>
+                    <Badge tone={rule.enabled ? 'success' : 'neutral'}>
+                      {rule.enabled ? tr(loc, 'ruleActiveBadge') : tr(loc, 'ruleOffBadge')}
+                    </Badge>
+                  </Row>
+                  <Switch
+                    label={tr(loc, 'enableRuleAria', { name: rule.name })}
+                    checked={rule.enabled}
+                    disabled={busy !== null}
+                    onChange={(c) => void toggleRuleEnabled(rule.id, c)}
+                  />
+                </Row>
+
+                <Box
+                  background={rule.enabled ? 'muted' : 'card'}
+                  radius="sm"
+                  padding="xs"
+                  gap="xs"
+                >
                   <Text size="xs" muted>
-                    {tr(loc, 'routeTo')}
+                    {`${tr(loc, 'whenFrom')} ${rule.allowedSenders.join(', ') || '-'}${
+                      rule.subjectKeywords.length > 0
+                        ? ` · ${tr(loc, 'subjectContains')} [${rule.subjectKeywords.join(' + ')}]`
+                        : ''
+                    }${
+                      rule.bodyKeywords.length > 0
+                        ? ` · ${tr(loc, 'bodyContains')} [${rule.bodyKeywords.join(' + ')}]`
+                        : ''
+                    }`}
                   </Text>
-                  <Badge tone="accent">{rule.projectName || rule.projectId}</Badge>
-                  {rule.baseBranch ? <Badge tone="neutral">{rule.baseBranch}</Badge> : null}
-                  <Badge tone="neutral">
-                    {rule.agent || tr(loc, 'workspaceOnlyTag')}
-                  </Badge>
-                  <Badge tone={rule.executionMode === 'plan-first' ? 'neutral' : 'warning'}>
-                    {rule.executionMode === 'plan-first'
-                      ? tr(loc, 'planFirstBadge')
-                      : tr(loc, 'autoFixBadge')}
-                  </Badge>
-                  {rule.dedupRegex ? (
-                    <Badge tone="neutral">{`${tr(loc, 'dedupBadgePrefix')}: ${rule.dedupRegex}`}</Badge>
-                  ) : null}
+                  <Row gap="xs" wrap align="center">
+                    <Badge tone={!rule.mailboxId || boundMailbox ? 'neutral' : 'warning'}>
+                      {mailboxBadgeText}
+                    </Badge>
+                    <Text size="xs" muted>
+                      {tr(loc, 'routeTo')}
+                    </Text>
+                    <Badge tone="accent">{rule.projectName || rule.projectId}</Badge>
+                    {rule.baseBranch ? <Badge tone="neutral">{rule.baseBranch}</Badge> : null}
+                    <Badge tone="neutral">
+                      {rule.agent || tr(loc, 'workspaceOnlyTag')}
+                    </Badge>
+                    <Badge tone={rule.executionMode === 'plan-first' ? 'neutral' : 'warning'}>
+                      {rule.executionMode === 'plan-first'
+                        ? tr(loc, 'planFirstBadge')
+                        : tr(loc, 'autoFixBadge')}
+                    </Badge>
+                    {rule.dedupRegex ? (
+                      <Badge tone="neutral">{`${tr(loc, 'dedupBadgePrefix')}: ${rule.dedupRegex}`}</Badge>
+                    ) : null}
+                  </Row>
+                </Box>
+
+                <Row justify="end" gap="xs">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    icon="edit"
+                    disabled={busy !== null}
+                    onPress={() => openExistingRuleEditor(rule)}
+                  >
+                    {tr(loc, 'editTestBtn')}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    tone="danger"
+                    icon="delete"
+                    disabled={busy !== null}
+                    onPress={() => deleteRuleById(rule.id)}
+                  >
+                    {tr(loc, 'deleteBtn')}
+                  </Button>
                 </Row>
               </Box>
-
-              <Row justify="end" gap="xs">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  icon="edit"
-                  disabled={busy !== null}
-                  onPress={() => openExistingRuleEditor(rule)}
-                >
-                  {tr(loc, 'editTestBtn')}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  tone="danger"
-                  icon="delete"
-                  disabled={busy !== null}
-                  onPress={() => deleteRuleById(rule.id)}
-                >
-                  {tr(loc, 'deleteBtn')}
-                </Button>
-              </Row>
-            </Box>
-          ))}
+            )
+          })}
         </Stack>
       )}
     </Stack>
@@ -1317,7 +1494,44 @@ function getDiscoverySourceBadge(source: MailboxDiscoveryResult['source'], loc: 
   }
 }
 
-function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
+function renderLanguageCard(loc: UiLocale) {
+  const fullLangOptions = [
+    {
+      value: 'auto',
+      label: tr(loc, 'langFollowOrca', { host: env.locale || 'auto' })
+    },
+    ...LOCALE_NATIVE_OPTIONS
+  ]
+
+  return (
+    <Box border radius="md" padding="sm" background="card" gap="xs">
+      <Row justify="between" align="center" gap="xs">
+        <Text weight="semibold" size="sm">
+          {tr(loc, 'langPrefsTitle')}
+        </Text>
+        <Badge tone="neutral">{loc}</Badge>
+      </Row>
+      <Field label={tr(loc, 'langSelectField')}>
+        <Select
+          label={tr(loc, 'langSelectField')}
+          labelHidden
+          value={normalizeLocalePref(read(localePrefAtom))}
+          options={fullLangOptions}
+          onChange={(val) => set(localePrefAtom, val as LocalePref)}
+        />
+      </Field>
+    </Box>
+  )
+}
+
+function renderMailboxEditor(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
+  const editingId = read(editingMailboxIdAtom)
+  const isNew = editingId === '__new__' || snap.mailboxes.length === 0
+  const hasSavedPassword = read(mbHasSavedPasswordAtom)
+  const existingSnapshot = !isNew
+    ? snap.mailboxes.find((m) => m.config.id === editingId) ?? null
+    : null
+
   const presetId = read(mbPresetAtom)
   const presetInfo = PROVIDER_PRESETS[presetId] ?? PROVIDER_PRESETS.custom
   const discovery = read(discoveryAtom)
@@ -1348,51 +1562,88 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
       ? getProviderLabel(presetInfo.id, loc)
       : tr(loc, 'discoverAutoTitle')
 
-  const fullLangOptions = [
-    {
-      value: 'auto',
-      label: tr(loc, 'langFollowOrca', { host: env.locale || 'auto' })
-    },
-    ...LOCALE_NATIVE_OPTIONS
-  ]
-
   return (
     <Stack gap="sm">
-      {snap.hasPassword && snap.mailbox.host ? (
+      {snap.mailboxes.length > 0 ? (
+        <Row justify="between" align="center">
+          <Heading level={2}>
+            {isNew ? tr(loc, 'newMailboxTitle') : tr(loc, 'editMailboxTitle')}
+          </Heading>
+          <Button
+            variant="ghost"
+            size="xs"
+            onPress={() => {
+              set(editingMailboxIdAtom, null)
+              set(mailboxDirtyAtom, false)
+            }}
+          >
+            {tr(loc, 'backToList')}
+          </Button>
+        </Row>
+      ) : null}
+
+      {existingSnapshot && existingSnapshot.hasPassword && existingSnapshot.config.host ? (
         <Box
-          border={snap.phase === 'error' ? 'danger' : snap.mailbox.enabled ? 'success' : true}
-          background={snap.phase === 'error' ? 'danger' : snap.mailbox.enabled ? 'success' : 'card'}
+          border={
+            existingSnapshot.phase === 'error'
+              ? 'danger'
+              : existingSnapshot.config.enabled
+                ? 'success'
+                : true
+          }
+          background={
+            existingSnapshot.phase === 'error'
+              ? 'danger'
+              : existingSnapshot.config.enabled
+                ? 'success'
+                : 'card'
+          }
           radius="md"
           padding="sm"
           gap="xs"
         >
           <Row justify="between" align="center" gap="xs">
             <Text weight="semibold" size="sm" truncate>
-              {snap.mailbox.username || snap.mailbox.host}
+              {getMailboxDisplay(existingSnapshot.config)}
             </Text>
-            <Badge tone={snap.mailbox.enabled ? 'success' : 'neutral'}>
-              {snap.mailbox.enabled
+            <Badge tone={existingSnapshot.config.enabled ? 'success' : 'neutral'}>
+              {existingSnapshot.config.enabled
                 ? tr(loc, 'connectedStatusActive')
                 : tr(loc, 'connectedStatusPaused')}
             </Badge>
           </Row>
           <Row gap="xs" wrap align="center">
-            <Badge tone="neutral">{`${snap.mailbox.host}:${snap.mailbox.port}/${snap.mailbox.folder}`}</Badge>
+            <Badge tone="neutral">
+              {`${existingSnapshot.config.host}:${existingSnapshot.config.port}/${existingSnapshot.config.folder}`}
+            </Badge>
             <Badge tone="success">{tr(loc, 'osKeyringBadge')}</Badge>
-            <Badge tone="neutral">{`UID ${snap.cursor.lastUid}`}</Badge>
+            <Badge tone="neutral">{`UID ${existingSnapshot.cursor.lastUid}`}</Badge>
           </Row>
         </Box>
-      ) : (
+      ) : snap.mailboxes.length === 0 ? (
         <Callout tone="accent" icon="zap" title={tr(loc, 'quickSetupTitle')}>
           {tr(loc, 'quickSetupDesc')}
         </Callout>
-      )}
+      ) : null}
 
       {snap.secretProtection === 'unavailable' ? (
         <Callout tone="warning" title={tr(loc, 'keyringUnavailableTitle')}>
           {tr(loc, 'keyringUnavailableDesc')}
         </Callout>
       ) : null}
+
+      <Field label={tr(loc, 'mailboxAliasLabel')}>
+        <Input
+          label={tr(loc, 'mailboxAliasLabel')}
+          labelHidden
+          placeholder={tr(loc, 'mailboxAliasPlaceholder')}
+          value={read(mbLabelAtom)}
+          onChange={(val) => {
+            set(mailboxDirtyAtom, true)
+            set(mbLabelAtom, val)
+          }}
+        />
+      </Field>
 
       <Field
         label={tr(loc, 'emailAddressLabel')}
@@ -1460,7 +1711,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
       <Field
         label={tr(loc, 'appPasswordLabel')}
         description={
-          snap.hasPassword ? tr(loc, 'appPasswordDescSaved') : tr(loc, 'appPasswordDescNew')
+          hasSavedPassword ? tr(loc, 'appPasswordDescSaved') : tr(loc, 'appPasswordDescNew')
         }
       >
         <Row gap="xs" align="center">
@@ -1470,7 +1721,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
               labelHidden
               type="password"
               placeholder={
-                snap.hasPassword
+                hasSavedPassword
                   ? tr(loc, 'appPasswordPlaceholderSaved')
                   : tr(loc, 'appPasswordPlaceholderNew')
               }
@@ -1482,7 +1733,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
               onSubmit={() => void connectAndSaveMailbox()}
             />
           </Box>
-          {snap.hasPassword ? <Badge tone="success">{tr(loc, 'savedBadge')}</Badge> : null}
+          {hasSavedPassword ? <Badge tone="success">{tr(loc, 'savedBadge')}</Badge> : null}
         </Row>
       </Field>
 
@@ -1513,7 +1764,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
         >
           {busy === 'saveMailbox' ? tr(loc, 'savingBtn') : tr(loc, 'saveOnlyBtn')}
         </Button>
-        {snap.hasPassword ? (
+        {hasSavedPassword ? (
           <Button
             variant="ghost"
             tone="danger"
@@ -1688,23 +1939,146 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLoca
         </Stack>
       </Collapsible>
 
-      <Box border radius="md" padding="sm" background="card" gap="xs">
-        <Row justify="between" align="center" gap="xs">
-          <Text weight="semibold" size="sm">
-            {tr(loc, 'langPrefsTitle')}
+      {renderLanguageCard(loc)}
+    </Stack>
+  )
+}
+
+function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
+  if (snap.mailboxes.length === 0 || read(editingMailboxIdAtom) !== null) {
+    return renderMailboxEditor(snap, busy, loc)
+  }
+
+  return (
+    <Stack gap="sm">
+      <Row justify="between" align="center" gap="xs">
+        <Box grow>
+          <Text size="xs" muted>
+            {tr(loc, 'mailboxesHelpText')}
           </Text>
-          <Badge tone="neutral">{loc}</Badge>
-        </Row>
-        <Field label={tr(loc, 'langSelectField')}>
-          <Select
-            label={tr(loc, 'langSelectField')}
-            labelHidden
-            value={normalizeLocalePref(read(localePrefAtom))}
-            options={fullLangOptions}
-            onChange={(val) => set(localePrefAtom, val as LocalePref)}
-          />
-        </Field>
-      </Box>
+        </Box>
+        <Button
+          variant="solid"
+          tone="accent"
+          size="sm"
+          icon="add"
+          disabled={busy !== null}
+          onPress={() => openNewMailboxEditor()}
+        >
+          {tr(loc, 'addMailboxBtn')}
+        </Button>
+      </Row>
+
+      {snap.secretProtection === 'unavailable' ? (
+        <Callout tone="warning" title={tr(loc, 'keyringUnavailableTitle')}>
+          {tr(loc, 'keyringUnavailableDesc')}
+        </Callout>
+      ) : null}
+
+      <Stack gap="xs">
+        {snap.mailboxes.map((mb) => {
+          const pm = getPhaseMeta(mb.phase, loc)
+          const displayName = getMailboxDisplay(mb.config)
+          const boundRuleCount = snap.rules.filter(
+            (r) => !r.mailboxId || r.mailboxId === mb.config.id
+          ).length
+          const boxBorder: true | Tone =
+            mb.phase === 'error' || mb.phase === 'backing_off'
+              ? 'danger'
+              : mb.config.enabled && mb.hasPassword
+                ? 'accent'
+                : true
+
+          return (
+            <Box
+              key={mb.config.id}
+              border={boxBorder}
+              radius="md"
+              padding="sm"
+              background={mb.config.enabled ? 'card' : 'muted'}
+              gap="xs"
+            >
+              <Row justify="between" align="center" gap="xs">
+                <Row gap="xs" align="center" wrap>
+                  <Text weight="semibold" size="sm" truncate>
+                    {displayName}
+                  </Text>
+                  <Badge tone={pm.tone}>{pm.label}</Badge>
+                </Row>
+                <Switch
+                  label={tr(loc, 'enableMailboxAria', { name: displayName })}
+                  checked={mb.config.enabled}
+                  disabled={busy !== null || !mb.hasPassword}
+                  onChange={(c) => void toggleSingleMailbox(mb.config.id, c)}
+                />
+              </Row>
+
+              {mb.config.label && mb.config.username && mb.config.label !== mb.config.username ? (
+                <Text size="xs" muted truncate>
+                  {mb.config.username}
+                </Text>
+              ) : null}
+
+              <Row gap="xs" wrap align="center">
+                <Badge tone="neutral">{`${mb.config.host}:${mb.config.port}/${mb.config.folder}`}</Badge>
+                {mb.hasPassword ? (
+                  <Badge tone="success">{tr(loc, 'osKeyringBadge')}</Badge>
+                ) : (
+                  <Badge tone="warning">{tr(loc, 'missingPasswordBadge')}</Badge>
+                )}
+                <Badge tone="neutral">{`UID ${mb.cursor.lastUid}`}</Badge>
+                {mb.idleSupported !== null ? (
+                  <Badge tone={mb.idleSupported ? 'success' : 'neutral'}>
+                    {mb.idleSupported ? 'IDLE' : 'Poll'}
+                  </Badge>
+                ) : null}
+                <Badge tone="neutral">
+                  {tr(loc, 'mailboxRulesCount', { count: boundRuleCount })}
+                </Badge>
+              </Row>
+
+              {mb.lastError ? (
+                <Callout tone="danger" icon="warning">
+                  <Text size="xs">{mb.lastError}</Text>
+                </Callout>
+              ) : null}
+
+              <Row justify="end" gap="xs">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  icon="refresh"
+                  disabled={busy !== null || !mb.hasPassword}
+                  onPress={() => runCheckNow(mb.config.id)}
+                >
+                  {tr(loc, 'checkOneBtn')}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  icon="edit"
+                  disabled={busy !== null}
+                  onPress={() => openExistingMailboxEditor(mb)}
+                >
+                  {tr(loc, 'editBtn')}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  tone="danger"
+                  icon="delete"
+                  disabled={busy !== null}
+                  onPress={() => deleteMailboxById(mb.config.id)}
+                >
+                  {tr(loc, 'deleteBtn')}
+                </Button>
+              </Row>
+            </Box>
+          )
+        })}
+      </Stack>
+
+      {renderLanguageCard(loc)}
     </Stack>
   )
 }
@@ -1745,13 +2119,33 @@ export default function Panel() {
   const phaseMeta = getPhaseMeta(snap.phase, loc)
   const enabledRulesCount = snap.rules.filter((r) => r.enabled).length
   const dedupedCount = snap.tasks.filter((item) => item.status === 'duplicate_skipped').length
+  const activeMailboxesCount = snap.mailboxes.filter((m) => m.config.enabled && m.hasPassword).length
+  const anyMailboxEnabled = snap.mailboxes.some((m) => m.config.enabled)
   const lastCheckMs = snap.lastCheckAt ? Date.parse(snap.lastCheckAt) : Number.NaN
+
+  const heroSubtitle =
+    snap.mailboxes.length === 0
+      ? tr(loc, 'heroSubtitleEmpty')
+      : snap.mailboxes.length === 1
+        ? `${snap.mailboxes[0].config.username || snap.mailboxes[0].config.label || '-'} @ ${
+            snap.mailboxes[0].config.host || '-'
+          }`
+        : tr(loc, 'heroSubtitleMulti', {
+            active: activeMailboxesCount,
+            total: snap.mailboxes.length
+          })
+
   const heroBorder: true | Tone =
     snap.phase === 'error' || snap.phase === 'backing_off'
       ? 'danger'
       : snap.phase === 'listening'
         ? 'accent'
         : true
+
+  const mailboxTabLabel =
+    snap.mailboxes.length > 0
+      ? tr(loc, 'tabMailboxCount', { count: snap.mailboxes.length })
+      : tr(loc, 'tabMailbox')
 
   return (
     <Stack gap="sm">
@@ -1762,9 +2156,7 @@ export default function Panel() {
             <Stack gap="none">
               <Heading level={1}>Mail Trigger</Heading>
               <Text size="xs" muted truncate>
-                {snap.mailbox.host
-                  ? `${snap.mailbox.username || '-'} @ ${snap.mailbox.host}`
-                  : tr(loc, 'heroSubtitleEmpty')}
+                {heroSubtitle}
               </Text>
             </Stack>
           </Row>
@@ -1810,7 +2202,7 @@ export default function Panel() {
             </Row>
             <Heading level={2}>{String(snap.activeWorktreeCount)}</Heading>
             <Text size="xs" muted>
-              {tr(loc, 'kpiRunningLimit', { max: snap.mailbox.maxConcurrent })}
+              {tr(loc, 'kpiRunningLimit', { max: snap.totalMaxConcurrent })}
             </Text>
           </Box>
 
@@ -1829,7 +2221,14 @@ export default function Panel() {
               {tr(loc, 'kpiDedupedLabel')}
             </Text>
             <Heading level={2}>{String(dedupedCount)}</Heading>
-            <Text size="xs" muted>{`UID ${snap.cursor.lastUid}`}</Text>
+            <Text size="xs" muted>
+              {snap.mailboxes.length <= 1
+                ? `UID ${snap.mailboxes[0]?.cursor.lastUid ?? 0}`
+                : tr(loc, 'kpiActiveMailboxes', {
+                    active: activeMailboxesCount,
+                    total: snap.mailboxes.length
+                  })}
+            </Text>
           </Box>
         </Row>
 
@@ -1841,12 +2240,12 @@ export default function Panel() {
           <Toolbar label={tr(loc, 'controlsToolbarLabel')} gap="xs">
             <Button
               size="sm"
-              variant={snap.mailbox.enabled ? 'outline' : 'solid'}
-              icon={snap.mailbox.enabled ? 'pause' : 'play'}
+              variant={anyMailboxEnabled ? 'outline' : 'solid'}
+              icon={anyMailboxEnabled ? 'pause' : 'play'}
               disabled={busy !== null || snap.phase === 'unconfigured'}
-              onPress={() => toggleListening()}
+              onPress={() => toggleAllMailboxes()}
             >
-              {snap.mailbox.enabled ? tr(loc, 'btnPause') : tr(loc, 'btnStart')}
+              {anyMailboxEnabled ? tr(loc, 'btnPause') : tr(loc, 'btnStart')}
             </Button>
             <Button
               size="sm"
@@ -1921,7 +2320,7 @@ export default function Panel() {
         <Tab value="rules" label={tr(loc, 'tabRules', { count: snap.rules.length })} icon="filter">
           {renderRulesTab(snap, busy, loc)}
         </Tab>
-        <Tab value="mailbox" label={tr(loc, 'tabMailbox')} icon="settings">
+        <Tab value="mailbox" label={mailboxTabLabel} icon="settings">
           {renderMailboxTab(snap, busy, loc)}
         </Tab>
       </Tabs>

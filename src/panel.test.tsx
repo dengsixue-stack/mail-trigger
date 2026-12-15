@@ -1,9 +1,17 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel.tsx'
-import type { ImapTestResult, MailboxConfig, PluginSnapshot, TriggerRule } from './types.ts'
+import type {
+  ImapTestResult,
+  MailboxConfig,
+  MailboxSnapshot,
+  PluginSnapshot,
+  TriggerRule
+} from './types.ts'
 
-function makeSnapshot(overrides: Partial<PluginSnapshot> = {}): PluginSnapshot {
-  const defaultMailbox: MailboxConfig = {
+function makeMailboxSnapshot(overrides: Partial<MailboxConfig> = {}, extra: Partial<MailboxSnapshot> = {}): MailboxSnapshot {
+  const config: MailboxConfig = {
+    id: 'mb-1',
+    label: '',
     enabled: false,
     preset: 'custom',
     host: '',
@@ -14,15 +22,29 @@ function makeSnapshot(overrides: Partial<PluginSnapshot> = {}): PluginSnapshot {
     pollIntervalSec: 60,
     maxConcurrent: 3,
     sendImapId: true,
-    allowSelfSignedCert: false
+    allowSelfSignedCert: false,
+    ...overrides
   }
   return {
-    phase: 'unconfigured',
+    config,
+    phase: config.enabled ? 'listening' : 'paused',
     hasPassword: false,
+    cursor: { folder: config.folder, uidValidity: 0, lastUid: 0 },
+    lastCheckAt: null,
+    lastSuccessAt: null,
+    lastError: null,
+    idleSupported: null,
+    ...extra
+  }
+}
+
+function makeSnapshot(overrides: Partial<PluginSnapshot> = {}): PluginSnapshot {
+  return {
+    phase: 'unconfigured',
     secretProtection: 'os-keyring',
-    mailbox: defaultMailbox,
+    mailboxes: [],
+    totalMaxConcurrent: 3,
     rules: [],
-    cursor: { folder: 'INBOX', uidValidity: 0, lastUid: 0 },
     tasks: [],
     projects: [
       { id: 'proj-1', name: 'acme-web', kind: 'git', hostId: 'local', path: '/repos/acme-web' }
@@ -62,20 +84,20 @@ test('tasks tab renders active task card and opens workspace on press', async ()
   const openedIds: string[] = []
   const snap = makeSnapshot({
     phase: 'listening',
-    hasPassword: true,
-    mailbox: {
-      enabled: true,
-      preset: 'gmail',
-      host: 'imap.gmail.com',
-      port: 993,
-      tlsMode: 'tls',
-      username: 'ops@acme.dev',
-      folder: 'INBOX',
-      pollIntervalSec: 60,
-      maxConcurrent: 3,
-      sendImapId: false,
-      allowSelfSignedCert: false
-    },
+    mailboxes: [
+      makeMailboxSnapshot(
+        {
+          id: 'mb-1',
+          label: 'Ops Gmail',
+          enabled: true,
+          preset: 'gmail',
+          host: 'imap.gmail.com',
+          username: 'ops@acme.dev',
+          sendImapId: false
+        },
+        { phase: 'listening', hasPassword: true, idleSupported: true }
+      )
+    ],
     rules: [
       {
         id: 'r-1',
@@ -185,8 +207,13 @@ test('mailbox tab auto-detects provider, runs DNS discovery, and connects/saves 
         connectPayloads.push(input)
         snap = makeSnapshot({
           phase: 'listening',
-          hasPassword: true,
-          mailbox: { ...input.mailbox, enabled: input.enableOnSuccess ?? true }
+          idleSupported: true,
+          mailboxes: [
+            makeMailboxSnapshot(
+              { ...input.mailbox, enabled: input.enableOnSuccess ?? true },
+              { phase: 'listening', hasPassword: true, idleSupported: true }
+            )
+          ]
         })
         return {
           ok: true,
@@ -199,8 +226,12 @@ test('mailbox tab auto-detects provider, runs DNS discovery, and connects/saves 
         savedPayloads.push(input)
         snap = makeSnapshot({
           phase: input.mailbox.enabled ? 'listening' : 'paused',
-          hasPassword: true,
-          mailbox: input.mailbox
+          mailboxes: [
+            makeMailboxSnapshot(input.mailbox, {
+              phase: input.mailbox.enabled ? 'listening' : 'paused',
+              hasPassword: true
+            })
+          ]
         })
         return snap
       }
@@ -295,7 +326,20 @@ test('rules tab creates and saves a new routing rule with dry-run support', asyn
 test('language selector switches panel copy cleanly across multiple languages', async () => {
   const snap = makeSnapshot({
     phase: 'listening',
-    hasPassword: true,
+    idleSupported: true,
+    mailboxes: [
+      makeMailboxSnapshot(
+        {
+          id: 'mb-1',
+          enabled: true,
+          preset: 'gmail',
+          host: 'imap.gmail.com',
+          username: 'ops@acme.dev',
+          sendImapId: false
+        },
+        { phase: 'listening', hasPassword: true, idleSupported: true }
+      )
+    ],
     tasks: [
       {
         id: 't-1',
@@ -381,6 +425,100 @@ test('language selector switches panel copy cleanly across multiple languages', 
     await view.select({ label: 'Sprache' }, 'zh-CN')
     assert.equal(view.persisted.plugin['mail-trigger.locale'], 'zh-CN')
     assert.ok(view.find({ text: /实时监听中 \(IDLE\)/ }))
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+  } finally {
+    await view.unmount()
+  }
+})
+
+test('multi-mailbox list toggles, deletes, opens add-mailbox form, and binds rule to specific mailbox', async () => {
+  const toggleCalls: Array<{ id?: string; enabled: boolean }> = []
+  const savedRules: TriggerRule[] = []
+  let snap = makeSnapshot({
+    phase: 'listening',
+    idleSupported: true,
+    totalMaxConcurrent: 5,
+    mailboxes: [
+      makeMailboxSnapshot(
+        {
+          id: 'mb-work',
+          label: '公司企业邮',
+          enabled: true,
+          preset: 'qiyealiyun',
+          host: 'imap.qiye.aliyun.com',
+          username: 'dev@company.com',
+          maxConcurrent: 3
+        },
+        { phase: 'listening', hasPassword: true, idleSupported: true, cursor: { folder: 'INBOX', uidValidity: 2, lastUid: 120 } }
+      ),
+      makeMailboxSnapshot(
+        {
+          id: 'mb-gh',
+          label: 'GitHub 个人邮',
+          enabled: true,
+          preset: '163',
+          host: 'imap.163.com',
+          username: 'oss@163.com',
+          maxConcurrent: 2
+        },
+        { phase: 'listening', hasPassword: true, idleSupported: true, cursor: { folder: 'INBOX', uidValidity: 9, lastUid: 45 } }
+      )
+    ]
+  })
+
+  const host = mockHost({
+    requests: {
+      'state.get': () => snap,
+      'mailbox.toggle': (input: { id?: string; enabled: boolean }) => {
+        toggleCalls.push(input)
+        snap = makeSnapshot({
+          ...snap,
+          mailboxes: snap.mailboxes.map((m) =>
+            !input.id || m.config.id === input.id
+              ? { ...m, config: { ...m.config, enabled: input.enabled }, phase: input.enabled ? 'listening' : 'paused' }
+              : m
+          )
+        })
+        return snap
+      },
+      'rule.save': ({ rule }: { rule: TriggerRule }) => {
+        savedRules.push(rule)
+        snap = makeSnapshot({ ...snap, rules: [...snap.rules, rule] })
+        return snap
+      }
+    }
+  })
+
+  const view = await mount(panel, {
+    host,
+    locale: 'zh-CN',
+    persisted: { plugin: { 'mail-trigger.tab': 'mailbox' } }
+  })
+  try {
+    assert.ok(view.find({ text: /公司企业邮/ }))
+    assert.ok(view.find({ text: /GitHub 个人邮/ }))
+    assert.ok(view.find({ text: /2\/2 个邮箱运行中/ }))
+
+    await view.toggle({ label: '启用邮箱 GitHub 个人邮' })
+    assert.deepEqual(toggleCalls, [{ id: 'mb-gh', enabled: false }])
+
+    await view.press({ text: '添加邮箱' })
+    assert.ok(view.find({ label: '邮箱备注名称（可选）' }))
+    await view.press({ text: '返回列表' })
+    assert.ok(view.find({ text: /公司企业邮/ }))
+
+    // 切到规则页新建规则并绑定到 mb-gh
+    await view.select({ label: 'Mail Trigger 功能区' }, 'rules')
+    await view.press({ text: '新建规则' })
+    await view.type({ label: '规则名称' }, 'GitHub OSS', { replace: true })
+    await view.select({ label: '监听邮箱来源' }, 'mb-gh')
+    await view.type({ label: '发件人白名单' }, 'notifications@github.com', { replace: true })
+    await view.press({ text: '保存规则' })
+
+    assert.equal(savedRules.length, 1)
+    assert.equal(savedRules[0].mailboxId, 'mb-gh')
+    assert.ok(view.find({ text: 'GitHub 个人邮' }))
     assert.deepEqual(view.errors, [])
     assert.deepEqual(view.warnings, [])
   } finally {

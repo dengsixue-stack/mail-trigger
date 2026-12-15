@@ -71,13 +71,19 @@ declare module 'orca' {
       }
       output: MailboxConnectAndSaveResult
     }
-    /** 暂停或恢复后台邮件监听 */
+    /** 暂停或恢复指定邮箱或全部邮箱的后台监听 */
     'mailbox.toggle': {
-      input: { enabled: boolean }
+      input: { id?: string; enabled: boolean }
       output: PluginSnapshot
     }
-    /** 立即执行一次增量邮件巡检 */
+    /** 删除指定邮箱及其持久化游标和钥匙串密钥 */
+    'mailbox.delete': {
+      input: { id: string }
+      output: PluginSnapshot
+    }
+    /** 立即执行一次增量邮件巡检（可指定单个邮箱 ID 或巡检全部启用邮箱） */
     'mailbox.checkNow': {
+      input: { id?: string }
       output: CheckNowResult
     }
     /** 新建或更新一条邮件路由规则 */

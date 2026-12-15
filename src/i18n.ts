@@ -321,7 +321,27 @@ const zhCN = {
   discoverSrvHint: '已通过域名 SRV 记录识别为 {host}:{port} ({tls})',
   discoverUnknownHint:
     '未自动匹配到常见邮箱或企业邮服务商，请在下方「高级连接参数」手动填写 IMAP 服务器地址。',
-  agentWorkspaceOnly: '仅创建工作区（不启动 Agent）'
+  agentWorkspaceOnly: '仅创建工作区（不启动 Agent）',
+  heroSubtitleMulti: '{active}/{total} 个邮箱运行中',
+  kpiActiveMailboxes: '{active}/{total} 邮箱监听',
+  tabMailboxCount: '邮箱 ({count})',
+  mailboxFieldLabel: '来源邮箱',
+  sourceMailboxLabel: '监听邮箱来源',
+  allMailboxesOption: '全部已启用邮箱（任意）',
+  anyMailboxBadge: '任意邮箱',
+  mailboxDeletedSuffix: '邮箱已移除',
+  mailboxesHelpText: '可同时接入多个公司/个人 IMAP 邮箱，每个账户独立保持 IDLE 连接与 UID 游标。',
+  addMailboxBtn: '添加邮箱',
+  newMailboxTitle: '添加 IMAP 邮箱',
+  editMailboxTitle: '编辑邮箱设置',
+  mailboxAliasLabel: '邮箱备注名称（可选）',
+  mailboxAliasPlaceholder: '例如：公司企业邮、GitHub 个人邮箱',
+  enableMailboxAria: '启用邮箱 {name}',
+  editBtn: '编辑',
+  checkOneBtn: '检查',
+  mailboxRulesCount: '{count} 条规则',
+  missingPasswordBadge: '未保存密码',
+  msgMailboxDeleted: '已移除邮箱及其钥匙串密码。'
 } as const
 
 export type MessageKey = keyof typeof zhCN
@@ -554,7 +574,27 @@ const zhTW: MessageCatalog = {
   discoverSrvHint: '已透過網域 SRV 記錄識別為 {host}:{port} ({tls})',
   discoverUnknownHint:
     '未自動比對到常見信箱或企業郵服務商，請在下方「進階連線參數」手動填寫 IMAP 伺服器位址。',
-  agentWorkspaceOnly: '僅建立工作區（不啟動 Agent）'
+  agentWorkspaceOnly: '僅建立工作區（不啟動 Agent）',
+  heroSubtitleMulti: '{active}/{total} 個信箱執行中',
+  kpiActiveMailboxes: '{active}/{total} 信箱監聽',
+  tabMailboxCount: '信箱 ({count})',
+  mailboxFieldLabel: '來源信箱',
+  sourceMailboxLabel: '監聽信箱來源',
+  allMailboxesOption: '全部已啟用信箱（任意）',
+  anyMailboxBadge: '任意信箱',
+  mailboxDeletedSuffix: '信箱已移除',
+  mailboxesHelpText: '可同時接入多個公司/個人 IMAP 信箱，每個帳戶獨立維持 IDLE 連線與 UID 游標。',
+  addMailboxBtn: '新增信箱',
+  newMailboxTitle: '新增 IMAP 信箱',
+  editMailboxTitle: '編輯信箱設定',
+  mailboxAliasLabel: '信箱備註名稱（可選）',
+  mailboxAliasPlaceholder: '例如：公司企業郵、GitHub 個人信箱',
+  enableMailboxAria: '啟用信箱 {name}',
+  editBtn: '編輯',
+  checkOneBtn: '檢查',
+  mailboxRulesCount: '{count} 條規則',
+  missingPasswordBadge: '未儲存密碼',
+  msgMailboxDeleted: '已移除信箱及其鑰匙圈密碼。'
 }
 
 const en: MessageCatalog = {
@@ -784,7 +824,27 @@ const en: MessageCatalog = {
   discoverSrvHint: 'Discovered {host}:{port} ({tls}) via DNS SRV record',
   discoverUnknownHint:
     'Could not auto-detect IMAP server for this domain. Fill host/port under Advanced Settings below.',
-  agentWorkspaceOnly: 'Workspace only (no agent)'
+  agentWorkspaceOnly: 'Workspace only (no agent)',
+  heroSubtitleMulti: '{active}/{total} mailboxes active',
+  kpiActiveMailboxes: '{active}/{total} listening',
+  tabMailboxCount: 'Mailboxes ({count})',
+  mailboxFieldLabel: 'Mailbox',
+  sourceMailboxLabel: 'Source Mailbox',
+  allMailboxesOption: 'All enabled mailboxes (any)',
+  anyMailboxBadge: 'Any mailbox',
+  mailboxDeletedSuffix: 'Mailbox removed',
+  mailboxesHelpText: 'Connect multiple work or personal IMAP mailboxes; each maintains an independent IDLE loop and UID cursor.',
+  addMailboxBtn: 'Add Mailbox',
+  newMailboxTitle: 'Add IMAP Mailbox',
+  editMailboxTitle: 'Edit Mailbox',
+  mailboxAliasLabel: 'Mailbox Alias (Optional)',
+  mailboxAliasPlaceholder: 'e.g. Work Mail, GitHub Personal',
+  enableMailboxAria: 'Enable mailbox {name}',
+  editBtn: 'Edit',
+  checkOneBtn: 'Check',
+  mailboxRulesCount: '{count} rules',
+  missingPasswordBadge: 'Password needed',
+  msgMailboxDeleted: 'Mailbox and its keyring secret removed.'
 }
 
 const ja: MessageCatalog = {
@@ -1014,7 +1074,27 @@ const ja: MessageCatalog = {
   discoverSrvHint: 'DNS SRVレコードから {host}:{port} ({tls}) を検出しました',
   discoverUnknownHint:
     'このドメインのIMAPサーバーを自動検出できませんでした。下の高度な設定で手入力してください。',
-  agentWorkspaceOnly: 'ワークスペース作成のみ（Agentなし）'
+  agentWorkspaceOnly: 'ワークスペース作成のみ（Agentなし）',
+  heroSubtitleMulti: '{active}/{total} メールボックス稼働中',
+  kpiActiveMailboxes: '{active}/{total} 監視中',
+  tabMailboxCount: 'メール ({count})',
+  mailboxFieldLabel: 'メールボックス',
+  sourceMailboxLabel: '対象メールボックス',
+  allMailboxesOption: '有効な全メールボックス（任意）',
+  anyMailboxBadge: '全メールボックス',
+  mailboxDeletedSuffix: 'メールボックス削除済み',
+  mailboxesHelpText: '複数の仕事用・個人用 IMAP メールボックスを同時接続でき、それぞれ独立して IDLE 接続と UID カーソルを保持します。',
+  addMailboxBtn: 'メールボックスを追加',
+  newMailboxTitle: 'IMAP メールボックスを追加',
+  editMailboxTitle: 'メールボックスを編集',
+  mailboxAliasLabel: 'メールボックス別名（任意）',
+  mailboxAliasPlaceholder: '例：会社メール、GitHub 個人用',
+  enableMailboxAria: 'メールボックス {name} を有効化',
+  editBtn: '編集',
+  checkOneBtn: '確認',
+  mailboxRulesCount: '{count} 件のルール',
+  missingPasswordBadge: 'パスワード未設定',
+  msgMailboxDeleted: 'メールボックスとキーチェーンの認証情報を削除しました。'
 }
 
 const ko: MessageCatalog = {
@@ -1244,7 +1324,27 @@ const ko: MessageCatalog = {
   discoverSrvHint: 'DNS SRV 레코드에서 {host}:{port} ({tls})을(를) 찾았습니다',
   discoverUnknownHint:
     '이 도메인의 IMAP 서버를 자동으로 찾지 못했습니다. 아래 고급 설정에서 직접 입력하세요.',
-  agentWorkspaceOnly: '워크스페이스만 생성 (Agent 없음)'
+  agentWorkspaceOnly: '워크스페이스만 생성 (Agent 없음)',
+  heroSubtitleMulti: '{active}/{total} 메일함 실행 중',
+  kpiActiveMailboxes: '{active}/{total} 대기 중',
+  tabMailboxCount: '메일함 ({count})',
+  mailboxFieldLabel: '메일함',
+  sourceMailboxLabel: '수신 메일함',
+  allMailboxesOption: '활성화된 모든 메일함(전체)',
+  anyMailboxBadge: '모든 메일함',
+  mailboxDeletedSuffix: '메일함 삭제됨',
+  mailboxesHelpText: '여러 회사/개인 IMAP 메일함을 동시에 연결할 수 있으며, 각 계정은 독립적인 IDLE 연결과 UID 커서를 유지합니다.',
+  addMailboxBtn: '메일함 추가',
+  newMailboxTitle: 'IMAP 메일함 추가',
+  editMailboxTitle: '메일함 편집',
+  mailboxAliasLabel: '메일함 별칭(선택)',
+  mailboxAliasPlaceholder: '예: 회사 메일, GitHub 개인 메일',
+  enableMailboxAria: '메일함 {name} 활성화',
+  editBtn: '편집',
+  checkOneBtn: '확인',
+  mailboxRulesCount: '규칙 {count}개',
+  missingPasswordBadge: '비밀번호 필요',
+  msgMailboxDeleted: '메일함과 키체인 비밀번호를 삭제했습니다.'
 }
 
 const de: MessageCatalog = {
@@ -1468,7 +1568,27 @@ const de: MessageCatalog = {
   errGenericConnect: 'IMAP-Verbindung fehlgeschlagen.',
   discoverSrvHint: '{host}:{port} ({tls}) via DNS-SRV erkannt',
   discoverUnknownHint: 'IMAP-Server nicht automatisch erkannt. Unten manuell eintragen.',
-  agentWorkspaceOnly: 'Nur Workspace (ohne Agent)'
+  agentWorkspaceOnly: 'Nur Workspace (ohne Agent)',
+  heroSubtitleMulti: '{active}/{total} Postfächer aktiv',
+  kpiActiveMailboxes: '{active}/{total} aktiv',
+  tabMailboxCount: 'Postfächer ({count})',
+  mailboxFieldLabel: 'Postfach',
+  sourceMailboxLabel: 'Quellpostfach',
+  allMailboxesOption: 'Alle aktiven Postfächer (beliebig)',
+  anyMailboxBadge: 'Alle Postfächer',
+  mailboxDeletedSuffix: 'Postfach entfernt',
+  mailboxesHelpText: 'Verbinden Sie mehrere geschäftliche oder private IMAP-Postfächer mit jeweils eigener IDLE-Verbindung und eigenem UID-Cursor.',
+  addMailboxBtn: 'Postfach hinzufügen',
+  newMailboxTitle: 'IMAP-Postfach hinzufügen',
+  editMailboxTitle: 'Postfach bearbeiten',
+  mailboxAliasLabel: 'Postfach-Alias (optional)',
+  mailboxAliasPlaceholder: 'z. B. Firmenpostfach, GitHub Privat',
+  enableMailboxAria: 'Postfach {name} aktivieren',
+  editBtn: 'Bearbeiten',
+  checkOneBtn: 'Prüfen',
+  mailboxRulesCount: '{count} Regeln',
+  missingPasswordBadge: 'Passwort fehlt',
+  msgMailboxDeleted: 'Postfach und Schlüsselbund-Geheimnis entfernt.'
 }
 
 const fr: MessageCatalog = {
@@ -1690,7 +1810,27 @@ const fr: MessageCatalog = {
   errGenericConnect: 'Échec de connexion IMAP.',
   discoverSrvHint: '{host}:{port} ({tls}) détecté via DNS SRV',
   discoverUnknownHint: 'Serveur IMAP non reconnu automatiquement. Remplissez manuellement ci-dessous.',
-  agentWorkspaceOnly: 'Espace seul (sans Agent)'
+  agentWorkspaceOnly: 'Espace seul (sans Agent)',
+  heroSubtitleMulti: '{active}/{total} boîtes actives',
+  kpiActiveMailboxes: '{active}/{total} actives',
+  tabMailboxCount: 'Boîtes ({count})',
+  mailboxFieldLabel: 'Boîte',
+  sourceMailboxLabel: 'Boîte source',
+  allMailboxesOption: 'Toutes les boîtes actives',
+  anyMailboxBadge: 'Toute boîte',
+  mailboxDeletedSuffix: 'Boîte supprimée',
+  mailboxesHelpText: 'Connectez plusieurs boîtes IMAP pro ou perso ; chacune conserve sa boucle IDLE et son curseur UID.',
+  addMailboxBtn: 'Ajouter une boîte',
+  newMailboxTitle: 'Ajouter une boîte IMAP',
+  editMailboxTitle: 'Modifier la boîte',
+  mailboxAliasLabel: 'Nom de la boîte (optionnel)',
+  mailboxAliasPlaceholder: 'ex. Pro, GitHub Perso',
+  enableMailboxAria: 'Activer la boîte {name}',
+  editBtn: 'Modifier',
+  checkOneBtn: 'Vérifier',
+  mailboxRulesCount: '{count} règles',
+  missingPasswordBadge: 'Mot de passe requis',
+  msgMailboxDeleted: 'Boîte et mot de passe du trousseau supprimés.'
 }
 
 const es: MessageCatalog = {
@@ -1912,7 +2052,27 @@ const es: MessageCatalog = {
   errGenericConnect: 'Error de conexión IMAP.',
   discoverSrvHint: 'Detectado {host}:{port} ({tls}) por DNS SRV',
   discoverUnknownHint: 'No se detectó el servidor automáticamente. Rellénalo abajo.',
-  agentWorkspaceOnly: 'Solo crear espacio (sin Agente)'
+  agentWorkspaceOnly: 'Solo crear espacio (sin Agente)',
+  heroSubtitleMulti: '{active}/{total} buzones activos',
+  kpiActiveMailboxes: '{active}/{total} activos',
+  tabMailboxCount: 'Buzones ({count})',
+  mailboxFieldLabel: 'Buzón',
+  sourceMailboxLabel: 'Buzón de origen',
+  allMailboxesOption: 'Todos los buzones activos',
+  anyMailboxBadge: 'Cualquier buzón',
+  mailboxDeletedSuffix: 'Buzón eliminado',
+  mailboxesHelpText: 'Conecta múltiples buzones IMAP personales o de trabajo; cada uno mantiene su propio bucle IDLE y cursor UID.',
+  addMailboxBtn: 'Añadir buzón',
+  newMailboxTitle: 'Añadir buzón IMAP',
+  editMailboxTitle: 'Editar buzón',
+  mailboxAliasLabel: 'Alias del buzón (opcional)',
+  mailboxAliasPlaceholder: 'ej. Trabajo, GitHub Personal',
+  enableMailboxAria: 'Activar buzón {name}',
+  editBtn: 'Editar',
+  checkOneBtn: 'Revisar',
+  mailboxRulesCount: '{count} reglas',
+  missingPasswordBadge: 'Falta contraseña',
+  msgMailboxDeleted: 'Buzón y secreto del llavero eliminados.'
 }
 
 export const MESSAGES: Record<UiLocale, MessageCatalog> = {

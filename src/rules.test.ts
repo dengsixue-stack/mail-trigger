@@ -30,6 +30,8 @@ const baseRule: TriggerRule = {
 
 test('validates mailbox configuration and strict sender allowlist', () => {
   const mb: MailboxConfig = {
+    id: 'mb-1',
+    label: 'Work Gmail',
     enabled: true,
     preset: 'gmail',
     host: 'imap.gmail.com',

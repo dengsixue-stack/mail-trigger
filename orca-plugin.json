@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "mail-trigger",
   "name": "Mail Trigger",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Monitor any IMAP mailbox and automatically create deduplicated Orca workspaces and coding-agent tasks from matching emails.",
   "author": {
     "name": "dengsixue-stack",

@@ -337,6 +337,8 @@ export const SUPPORTED_AGENTS: readonly AgentOption[] = [
 
 /** 邮箱连接与运行配置（不含密码明文） */
 export type MailboxConfig = {
+  id: string
+  label: string
   enabled: boolean
   preset: ProviderPresetId
   host: string
@@ -355,6 +357,8 @@ export type TriggerRule = {
   id: string
   name: string
   enabled: boolean
+  /** 绑定邮箱 ID；留空表示匹配全部已启用邮箱 */
+  mailboxId?: string
   projectId: string
   projectName: string
   hostId: string | null
@@ -391,6 +395,8 @@ export type DispatchedTask = {
   dedupKey: string
   uid: number
   messageId: string
+  mailboxId?: string
+  mailboxLabel?: string
   ruleId: string
   ruleName: string
   projectId: string
@@ -427,18 +433,29 @@ export type ProjectSummary = {
   path: string
 }
 
-/** 面板接收的完整状态快照（严格脱敏，不包含密码） */
-export type PluginSnapshot = {
+/** 单个邮箱的脱敏运行快照 */
+export type MailboxSnapshot = {
+  config: MailboxConfig
   phase: MailPhase
   hasPassword: boolean
-  secretProtection: 'os-keyring' | 'unavailable'
-  mailbox: MailboxConfig
-  rules: TriggerRule[]
   cursor: {
     folder: string
     uidValidity: number
     lastUid: number
   }
+  lastCheckAt: string | null
+  lastSuccessAt: string | null
+  lastError: string | null
+  idleSupported: boolean | null
+}
+
+/** 面板接收的完整状态快照（严格脱敏，不包含密码） */
+export type PluginSnapshot = {
+  phase: MailPhase
+  secretProtection: 'os-keyring' | 'unavailable'
+  mailboxes: MailboxSnapshot[]
+  totalMaxConcurrent: number
+  rules: TriggerRule[]
   tasks: DispatchedTask[]
   projects: ProjectSummary[]
   activeWorktreeCount: number
