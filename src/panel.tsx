@@ -1,8 +1,8 @@
 /**
  * Mail Trigger 原生 Orca Components 面板（无构建步骤）
  *
- * 严格遵循 Orca 组件面板规范：仅使用 atom/derived/read/set/update 状态管理，
- * 不使用 React Hooks 或 DOM API，支持中英文自动切换。
+ * 严格遵循 Orca 组件面板规范：仅使用 atom/read/set 状态管理，
+ * 不使用 React Hooks 或 DOM API，支持 8 种界面语言随时切换。
  */
 import {
   atom,
@@ -10,6 +10,7 @@ import {
   Box,
   Button,
   Callout,
+  CodeView,
   Collapsible,
   EmptyState,
   env,
@@ -37,10 +38,22 @@ import {
   Text,
   Textarea,
   Toolbar,
-  CodeView,
   type PanelContext,
   type Tone
 } from 'orca'
+import {
+  getAgentLabel,
+  getDiscoveryDisplay,
+  getProviderHint,
+  getProviderLabel,
+  LOCALE_NATIVE_OPTIONS,
+  LOCALE_SHORT_OPTIONS,
+  normalizeLocalePref,
+  resolveLocale,
+  tr,
+  type LocalePref,
+  type UiLocale
+} from './i18n.ts'
 import './protocol.ts'
 import type { RuleDryRunResult } from './protocol.ts'
 import {
@@ -63,9 +76,9 @@ const DEFAULT_AGENT_SENTINEL = '__default__'
 
 type TabId = 'tasks' | 'rules' | 'mailbox'
 type FeedbackState = { tone: Tone; text: string } | null
+type TaskStatusFilter = 'all' | 'active' | 'done' | 'skipped' | 'failed'
 
 /** 持久化语言偏好与当前选中页签 */
-export type LocalePref = 'auto' | 'zh' | 'en'
 const localePrefAtom = atom<LocalePref>('mail-trigger.locale', 'auto', { persist: 'plugin' })
 const activeTab = atom<TabId>('mail-trigger.tab', 'tasks', { persist: 'plugin' })
 const snapshotAtom = atom<PluginSnapshot | null>(null)
@@ -74,31 +87,9 @@ const busyAtom = atom<string | null>(null)
 const feedbackAtom = atom<FeedbackState>(null)
 
 // 任务页筛选状态
-type TaskStatusFilter = 'all' | 'active' | 'done' | 'skipped' | 'failed'
 const taskSearchAtom = atom('')
 const taskRuleFilterAtom = atom('__all__')
 const taskStatusFilterAtom = atom<TaskStatusFilter>('all')
-
-/** 当前实际生效的界面语言 */
-function currentLocaleCode(): 'zh' | 'en' {
-  const pref = read(localePrefAtom)
-  if (pref === 'zh') return 'zh'
-  if (pref === 'en') return 'en'
-  return (env.locale || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
-}
-
-/** 是否使用简体中文界面 */
-function isZh(): boolean {
-  return currentLocaleCode() === 'zh'
-}
-
-function t(zh: string, en: string): string {
-  return isZh() ? zh : en
-}
-
-function toggleQuickLanguage(): void {
-  set(localePrefAtom, isZh() ? 'en' : 'zh')
-}
 
 // 邮箱表单草稿状态
 const mailboxDirtyAtom = atom(false)
@@ -126,7 +117,7 @@ const rNameAtom = atom('')
 const rEnabledAtom = atom(true)
 const rProjectIdAtom = atom('')
 const rBaseBranchAtom = atom('')
-const rAgentAtom = atom(DEFAULT_AGENT_SENTINEL)
+const rAgentAtom = atom('claude')
 const rExecutionModeAtom = atom<RuleExecutionMode>('plan-first')
 const rOpenWorkspaceAtom = atom(false)
 const rAllowedSendersAtom = atom('')
@@ -142,6 +133,10 @@ const dryBodyAtom = atom('')
 const dryResultAtom = atom<RuleDryRunResult | null>(null)
 
 let setupGeneration = 0
+
+function currentLocale(): UiLocale {
+  return resolveLocale(read(localePrefAtom), env.locale)
+}
 
 function formatError(err: unknown): string {
   if (err instanceof Error && err.message) return err.message
@@ -284,6 +279,7 @@ async function refreshSnapshot(): Promise<void> {
 async function toggleListening(): Promise<void> {
   const snap = read(snapshotAtom)
   if (!snap) return
+  const loc = currentLocale()
   set(busyAtom, 'toggle')
   set(feedbackAtom, null)
   try {
@@ -292,8 +288,8 @@ async function toggleListening(): Promise<void> {
     set(feedbackAtom, {
       tone: 'accent',
       text: next.mailbox.enabled
-        ? t('已开启后台邮件监听。', 'Background mail listening started.')
-        : t('已暂停后台邮件监听。', 'Background mail listening paused.')
+        ? tr(loc, 'msgListeningStarted')
+        : tr(loc, 'msgListeningPaused')
     })
   } catch (err) {
     set(feedbackAtom, { tone: 'danger', text: formatError(err) })
@@ -303,6 +299,7 @@ async function toggleListening(): Promise<void> {
 }
 
 async function runCheckNow(): Promise<void> {
+  const loc = currentLocale()
   set(busyAtom, 'check')
   set(feedbackAtom, null)
   try {
@@ -313,10 +310,11 @@ async function runCheckNow(): Promise<void> {
     } else {
       set(feedbackAtom, {
         tone: res.dispatchedCount > 0 ? 'success' : 'accent',
-        text: t(
-          `巡检完成：命中 ${res.matchedCount} 封，新建任务 ${res.dispatchedCount} 个，去重跳过 ${res.skippedCount} 封。`,
-          `Check complete: ${res.matchedCount} matched, ${res.dispatchedCount} dispatched, ${res.skippedCount} skipped.`
-        )
+        text: tr(loc, 'msgCheckComplete', {
+          matched: res.matchedCount,
+          dispatched: res.dispatchedCount,
+          skipped: res.skippedCount
+        })
       })
     }
   } catch (err) {
@@ -361,11 +359,12 @@ function handleUsernameInputChange(val: string): void {
 }
 
 async function discoverMailboxSettings(emailArg?: string): Promise<MailboxDiscoveryResult | null> {
+  const loc = currentLocale()
   const email = (emailArg ?? read(mbUsernameAtom)).trim()
   if (!email.includes('@')) {
     set(feedbackAtom, {
       tone: 'warning',
-      text: t('请先输入包含 @ 的完整邮箱地址。', 'Please enter a complete email address first.')
+      text: tr(loc, 'msgEnterCompleteEmail')
     })
     return null
   }
@@ -386,6 +385,7 @@ async function discoverMailboxSettings(emailArg?: string): Promise<MailboxDiscov
 }
 
 async function testMailboxConnection(): Promise<void> {
+  const loc = currentLocale()
   set(busyAtom, 'testMailbox')
   set(feedbackAtom, null)
   set(friendlyErrorAtom, null)
@@ -398,10 +398,9 @@ async function testMailboxConnection(): Promise<void> {
       draft = collectMailboxFromDraft()
     }
     const pwd = read(mbPasswordAtom)
-    const locale = currentLocaleCode()
     const res = await plugin.request(
       'mailbox.test',
-      pwd ? { mailbox: draft, password: pwd, locale } : { mailbox: draft, locale }
+      pwd ? { mailbox: draft, password: pwd, locale: loc } : { mailbox: draft, locale: loc }
     )
     set(testResultAtom, res)
   } catch (err) {
@@ -412,6 +411,7 @@ async function testMailboxConnection(): Promise<void> {
 }
 
 async function connectAndSaveMailbox(): Promise<void> {
+  const loc = currentLocale()
   set(busyAtom, 'connectAndSave')
   set(feedbackAtom, null)
   set(friendlyErrorAtom, null)
@@ -419,12 +419,11 @@ async function connectAndSaveMailbox(): Promise<void> {
   try {
     const draft = collectMailboxFromDraft()
     const pwd = read(mbPasswordAtom)
-    const locale = currentLocaleCode()
     const res = await plugin.request(
       'mailbox.connectAndSave',
       pwd
-        ? { mailbox: draft, password: pwd, enableOnSuccess: true, locale }
-        : { mailbox: draft, enableOnSuccess: true, locale }
+        ? { mailbox: draft, password: pwd, enableOnSuccess: true, locale: loc }
+        : { mailbox: draft, enableOnSuccess: true, locale: loc }
     )
     set(testResultAtom, res.test)
     if (!res.ok) {
@@ -436,7 +435,7 @@ async function connectAndSaveMailbox(): Promise<void> {
     applySnapshot(res.snapshot, true)
     set(feedbackAtom, {
       tone: 'success',
-      text: t('邮箱连接验证通过，已安全保存凭证并开启监听。', 'Mailbox verified, saved securely, and listening enabled.')
+      text: tr(loc, 'msgConnectAndSaved')
     })
   } catch (err) {
     set(feedbackAtom, { tone: 'danger', text: formatError(err) })
@@ -446,6 +445,7 @@ async function connectAndSaveMailbox(): Promise<void> {
 }
 
 async function saveMailboxConfig(): Promise<void> {
+  const loc = currentLocale()
   set(busyAtom, 'saveMailbox')
   set(feedbackAtom, null)
   set(friendlyErrorAtom, null)
@@ -461,7 +461,7 @@ async function saveMailboxConfig(): Promise<void> {
     applySnapshot(next, true)
     set(feedbackAtom, {
       tone: 'success',
-      text: t('邮箱配置已安全保存。', 'Mailbox settings saved securely.')
+      text: tr(loc, 'msgMailboxSaved')
     })
   } catch (err) {
     set(feedbackAtom, { tone: 'danger', text: formatError(err) })
@@ -471,6 +471,7 @@ async function saveMailboxConfig(): Promise<void> {
 }
 
 async function clearSavedPassword(): Promise<void> {
+  const loc = currentLocale()
   set(busyAtom, 'saveMailbox')
   set(feedbackAtom, null)
   try {
@@ -484,7 +485,7 @@ async function clearSavedPassword(): Promise<void> {
     applySnapshot(next, true)
     set(feedbackAtom, {
       tone: 'warning',
-      text: t('已清除钥匙串中的邮箱密码，并暂停监听。', 'Cleared password from OS keyring and paused listening.')
+      text: tr(loc, 'msgPasswordCleared')
     })
   } catch (err) {
     set(feedbackAtom, { tone: 'danger', text: formatError(err) })
@@ -494,6 +495,7 @@ async function clearSavedPassword(): Promise<void> {
 }
 
 async function saveRuleDraft(): Promise<void> {
+  const loc = currentLocale()
   const snap = read(snapshotAtom)
   set(busyAtom, 'saveRule')
   set(feedbackAtom, null)
@@ -504,7 +506,7 @@ async function saveRuleDraft(): Promise<void> {
     set(editingRuleIdAtom, null)
     set(feedbackAtom, {
       tone: 'success',
-      text: t(`规则「${rule.name}」已保存。`, `Rule "${rule.name}" saved.`)
+      text: tr(loc, 'msgRuleSaved', { name: rule.name })
     })
   } catch (err) {
     set(feedbackAtom, { tone: 'danger', text: formatError(err) })
@@ -526,6 +528,7 @@ async function toggleRuleEnabled(id: string, enabled: boolean): Promise<void> {
 }
 
 async function deleteRuleById(id: string): Promise<void> {
+  const loc = currentLocale()
   set(busyAtom, 'saveRule')
   set(feedbackAtom, null)
   try {
@@ -533,7 +536,7 @@ async function deleteRuleById(id: string): Promise<void> {
     applySnapshot(next)
     set(feedbackAtom, {
       tone: 'accent',
-      text: t('已删除触发规则。', 'Trigger rule removed.')
+      text: tr(loc, 'msgRuleDeleted')
     })
   } catch (err) {
     set(feedbackAtom, { tone: 'danger', text: formatError(err) })
@@ -543,6 +546,7 @@ async function deleteRuleById(id: string): Promise<void> {
 }
 
 async function executeRuleDryRun(): Promise<void> {
+  const loc = currentLocale()
   const snap = read(snapshotAtom)
   set(busyAtom, 'testRule')
   set(feedbackAtom, null)
@@ -553,7 +557,7 @@ async function executeRuleDryRun(): Promise<void> {
       sender: read(drySenderAtom),
       subject: read(drySubjectAtom),
       body: read(dryBodyAtom),
-      locale: currentLocaleCode()
+      locale: loc
     })
     set(dryResultAtom, result)
   } catch (err) {
@@ -583,36 +587,36 @@ async function clearTaskHistory(): Promise<void> {
   }
 }
 
-function getPhaseMeta(phase: MailPhase): { label: string; tone: Tone } {
+function getPhaseMeta(phase: MailPhase, loc: UiLocale): { label: string; tone: Tone } {
   switch (phase) {
     case 'listening':
-      return { label: t('实时监听中 (IDLE)', 'Listening (IDLE)'), tone: 'success' }
+      return { label: tr(loc, 'phaseListening'), tone: 'success' }
     case 'polling':
     case 'connecting':
-      return { label: t('同步巡检中', 'Syncing'), tone: 'accent' }
+      return { label: tr(loc, 'phaseSyncing'), tone: 'accent' }
     case 'backing_off':
-      return { label: t('重连退避中', 'Backing Off'), tone: 'warning' }
+      return { label: tr(loc, 'phaseBackingOff'), tone: 'warning' }
     case 'error':
-      return { label: t('连接异常', 'Error'), tone: 'danger' }
+      return { label: tr(loc, 'phaseError'), tone: 'danger' }
     case 'paused':
-      return { label: t('已暂停', 'Paused'), tone: 'neutral' }
+      return { label: tr(loc, 'phasePaused'), tone: 'neutral' }
     default:
-      return { label: t('待配置邮箱', 'Setup Needed'), tone: 'warning' }
+      return { label: tr(loc, 'phaseSetupNeeded'), tone: 'warning' }
   }
 }
 
-function getTaskStatusMeta(status: DispatchedTask['status']): { label: string; tone: Tone } {
+function getTaskStatusMeta(status: DispatchedTask['status'], loc: UiLocale): { label: string; tone: Tone } {
   switch (status) {
     case 'working':
-      return { label: t('Agent 运行中', 'Working'), tone: 'accent' }
+      return { label: tr(loc, 'statusWorking'), tone: 'accent' }
     case 'done':
-      return { label: t('已完成', 'Done'), tone: 'success' }
+      return { label: tr(loc, 'statusDone'), tone: 'success' }
     case 'duplicate_skipped':
-      return { label: t('重复已跳过', 'Skipped (Dup)'), tone: 'neutral' }
+      return { label: tr(loc, 'statusSkippedDup'), tone: 'neutral' }
     case 'failed':
-      return { label: t('派发失败', 'Failed'), tone: 'danger' }
+      return { label: tr(loc, 'statusFailed'), tone: 'danger' }
     default:
-      return { label: t('已派发', 'Dispatched'), tone: 'accent' }
+      return { label: tr(loc, 'statusDispatched'), tone: 'accent' }
   }
 }
 
@@ -650,7 +654,7 @@ export function setup(ctx: PanelContext): void {
     })
 }
 
-function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
+function renderTasksTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
   const search = read(taskSearchAtom).trim().toLowerCase()
   const ruleFilter = read(taskRuleFilterAtom)
   const statusFilter = read(taskStatusFilterAtom)
@@ -690,16 +694,16 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
   })
 
   const filterOptions = [
-    { value: '__all__', label: t('全部规则', 'All rules') },
+    { value: '__all__', label: tr(loc, 'allRulesOption') },
     ...snap.rules.map((r) => ({ value: r.id, label: r.name }))
   ]
 
-  const statusChips: readonly { id: TaskStatusFilter; label: string; count: number }[] = [
-    { id: 'all', label: t('全部', 'All'), count: baseTasks.length },
-    { id: 'active', label: t('进行中', 'Active'), count: activeCount },
-    { id: 'done', label: t('已完成', 'Done'), count: doneCount },
-    { id: 'skipped', label: t('已跳过', 'Skipped'), count: skippedCount },
-    { id: 'failed', label: t('失败', 'Failed'), count: failedCount }
+  const statusChips: readonly { id: TaskStatusFilter; label: string }[] = [
+    { id: 'all', label: tr(loc, 'filterAll', { count: baseTasks.length }) },
+    { id: 'active', label: tr(loc, 'filterActive', { count: activeCount }) },
+    { id: 'done', label: tr(loc, 'filterDone', { count: doneCount }) },
+    { id: 'skipped', label: tr(loc, 'filterSkipped', { count: skippedCount }) },
+    { id: 'failed', label: tr(loc, 'filterFailed', { count: failedCount }) }
   ]
 
   const isUnconfigured = snap.phase === 'unconfigured'
@@ -710,17 +714,17 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
       <Row gap="xs" align="center">
         <Box grow>
           <Input
-            label={t('搜索任务', 'Search tasks')}
+            label={tr(loc, 'searchTasksLabel')}
             labelHidden
             type="search"
-            placeholder={t('按主题、发件人或项目搜索...', 'Filter by subject, sender, project...')}
+            placeholder={tr(loc, 'searchTasksPlaceholder')}
             value={read(taskSearchAtom)}
             onChange={(val) => set(taskSearchAtom, val)}
           />
         </Box>
         {snap.rules.length > 0 ? (
           <Select
-            label={t('按规则筛选', 'Filter by rule')}
+            label={tr(loc, 'filterByRuleLabel')}
             labelHidden
             value={ruleFilter}
             options={filterOptions}
@@ -738,7 +742,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
               variant={statusFilter === chip.id ? 'solid' : 'ghost'}
               onPress={() => set(taskStatusFilterAtom, chip.id)}
             >
-              {`${chip.label} (${chip.count})`}
+              {chip.label}
             </Button>
           ))}
         </Row>
@@ -750,7 +754,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
             disabled={busy !== null}
             onPress={() => clearTaskHistory()}
           >
-            {t('清空历史', 'Clear History')}
+            {tr(loc, 'clearHistory')}
           </Button>
         ) : null}
       </Row>
@@ -760,31 +764,22 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
           icon={isUnconfigured ? 'settings' : hasNoRules ? 'filter' : 'bell'}
           title={
             isUnconfigured
-              ? t('尚未配置 IMAP 邮箱', 'IMAP mailbox not configured')
+              ? tr(loc, 'emptyUnconfiguredTitle')
               : hasNoRules
-                ? t('还没有触发规则', 'No trigger rules yet')
-                : t('暂无匹配任务', 'No matching tasks')
+                ? tr(loc, 'emptyNoRulesTitle')
+                : tr(loc, 'emptyNoTasksTitle')
           }
           description={
             isUnconfigured
-              ? t(
-                  '请先前往「邮箱设置」填写邮箱地址与授权码，一键识别并连通监听。',
-                  'Enter your email and App Password in Mailbox Settings to auto-detect and start listening.'
-                )
+              ? tr(loc, 'emptyUnconfiguredDesc')
               : hasNoRules
-                ? t(
-                    '前往「规则」绑定发件人白名单与目标 Orca 项目，命中邮件后将自动拉起工作区。',
-                    'Add a routing rule with sender allowlist and target Orca project.'
-                  )
-                : t(
-                    '开启监听后，符合规则的新邮件会自动派发到这里并生成独立工作区。',
-                    'Matching incoming emails will automatically create Orca workspaces here.'
-                  )
+                ? tr(loc, 'emptyNoRulesDesc')
+                : tr(loc, 'emptyNoTasksDesc')
           }
         >
           {isUnconfigured ? (
             <Button size="sm" variant="solid" tone="accent" onPress={() => set(activeTab, 'mailbox')}>
-              {t('去配置邮箱', 'Setup Mailbox')}
+              {tr(loc, 'ctaSetupMailbox')}
             </Button>
           ) : hasNoRules ? (
             <Button
@@ -796,7 +791,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
                 openNewRuleEditor(snap)
               }}
             >
-              {t('创建首条规则', 'Create First Rule')}
+              {tr(loc, 'ctaCreateFirstRule')}
             </Button>
           ) : statusFilter !== 'all' || search ? (
             <Button
@@ -808,14 +803,14 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
                 set(taskRuleFilterAtom, '__all__')
               }}
             >
-              {t('重置筛选条件', 'Reset Filters')}
+              {tr(loc, 'ctaResetFilters')}
             </Button>
           ) : undefined}
         </EmptyState>
       ) : (
         <Stack gap="xs">
           {filteredTasks.map((task) => {
-            const st = getTaskStatusMeta(task.status)
+            const st = getTaskStatusMeta(task.status, loc)
             const createdMs = Date.parse(task.createdAt)
             const cardBorder: true | Tone =
               task.status === 'failed'
@@ -846,7 +841,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
                 </Row>
 
                 {task.status === 'working' ? (
-                  <Progress label={t('Agent 正在工作区执行', 'Agent running in workspace')} labelHidden />
+                  <Progress label={tr(loc, 'agentRunningLabel')} labelHidden />
                 ) : null}
 
                 <Text size="xs" muted truncate>
@@ -859,7 +854,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
                     {task.agent ? <Badge tone="neutral">{task.agent}</Badge> : null}
                     {task.attachmentCount > 0 ? (
                       <Badge tone="neutral">
-                        {t(`${task.attachmentCount} 附件`, `${task.attachmentCount} files`)}
+                        {tr(loc, 'attachmentCount', { count: task.attachmentCount })}
                       </Badge>
                     ) : null}
                     {Number.isFinite(createdMs) ? (
@@ -876,7 +871,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
                       icon="open-external"
                       onPress={() => openTaskWorkspace(task.workspaceId!)}
                     >
-                      {t('打开工作区', 'Open')}
+                      {tr(loc, 'openWorkspace')}
                     </Button>
                   ) : null}
                 </Row>
@@ -887,13 +882,13 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
                   </Callout>
                 ) : null}
 
-                <Collapsible title={t('技术追踪详情', 'Technical Details')}>
+                <Collapsible title={tr(loc, 'techDetailsTitle')}>
                   <KeyValue
                     items={[
                       { label: 'UID', value: task.uid, code: true },
-                      { label: t('去重键', 'Dedup Key'), value: task.dedupKey, code: true },
-                      { label: t('工作区', 'Workspace'), value: task.workspaceName ?? '-', code: true },
-                      { label: t('附件目录', 'Attachments'), value: task.attachmentDir ?? '-', code: true }
+                      { label: tr(loc, 'dedupKeyLabel'), value: task.dedupKey, code: true },
+                      { label: tr(loc, 'workspaceLabel'), value: task.workspaceName ?? '-', code: true },
+                      { label: tr(loc, 'attachmentsDirLabel'), value: task.attachmentDir ?? '-', code: true }
                     ]}
                   />
                 </Collapsible>
@@ -906,7 +901,7 @@ function renderTasksTab(snap: PluginSnapshot, busy: string | null) {
   )
 }
 
-function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
+function renderRuleEditor(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
   const isNew = read(editingRuleIdAtom) === '__new__'
   const selectedProjId = read(rProjectIdAtom)
 
@@ -917,37 +912,31 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
   if (selectedProjId && !projectOptions.some((o) => o.value === selectedProjId)) {
     projectOptions.unshift({
       value: selectedProjId,
-      label: `${selectedProjId} (${t('当前不可用', 'Unavailable')})`
+      label: `${selectedProjId} (${tr(loc, 'unavailableSuffix')})`
     })
   }
   if (projectOptions.length === 0) {
     projectOptions.push({
       value: '',
-      label: t('暂无可用 Orca 项目', 'No Orca projects available')
+      label: tr(loc, 'noProjectsOption')
     })
   }
 
   const agentOptions = SUPPORTED_AGENTS.map((a) => ({
     value: a.value || DEFAULT_AGENT_SENTINEL,
-    label: isZh() ? a.labelZh : a.labelEn
+    label: getAgentLabel(a.value, loc)
   }))
 
   const modeOptions = [
     {
       value: 'plan-first',
-      label: t('先拟定方案，再等待确认（推荐）', 'Plan first, wait for confirmation (Recommended)'),
-      description: t(
-        '适合外部来源或生产项目，避免邮件直接改代码。',
-        'Safer default: analyzes issue and proposes a plan before editing files.'
-      )
+      label: tr(loc, 'modePlanFirstLabel'),
+      description: tr(loc, 'modePlanFirstDesc')
     },
     {
       value: 'auto-fix',
-      label: t('在隔离工作树中直接分析并修复', 'Investigate & fix directly in worktree'),
-      description: t(
-        '自动定位并修复问题且执行测试（仍处于独立 Git 工作树）。',
-        'Implements fix and runs tests directly inside an isolated worktree.'
-      )
+      label: tr(loc, 'modeAutoFixLabel'),
+      description: tr(loc, 'modeAutoFixDesc')
     }
   ]
 
@@ -957,39 +946,36 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
     <Stack gap="sm">
       <Row justify="between" align="center">
         <Heading level={2}>
-          {isNew ? t('新建触发规则', 'New Trigger Rule') : t('编辑触发规则', 'Edit Trigger Rule')}
+          {isNew ? tr(loc, 'newRuleTitle') : tr(loc, 'editRuleTitle')}
         </Heading>
         <Button
           variant="ghost"
           size="xs"
           onPress={() => set(editingRuleIdAtom, null)}
         >
-          {t('返回列表', 'Back')}
+          {tr(loc, 'backToList')}
         </Button>
       </Row>
 
       {snap.projects.length === 0 ? (
-        <Callout tone="warning" title={t('未检测到 Orca 项目', 'No Orca Projects Found')}>
-          {t(
-            '请先在 Orca 侧栏添加一个 Git 仓库或文件夹项目，再绑定触发规则。',
-            'Add at least one Git repo or folder project in Orca before creating a rule.'
-          )}
+        <Callout tone="warning" title={tr(loc, 'noProjectsTitle')}>
+          {tr(loc, 'noProjectsDesc')}
         </Callout>
       ) : null}
 
-      <Field label={t('规则名称', 'Rule Name')} required>
+      <Field label={tr(loc, 'ruleNameLabel')} required>
         <Input
-          label={t('规则名称', 'Rule Name')}
+          label={tr(loc, 'ruleNameLabel')}
           labelHidden
-          placeholder={t('例如：生产报错告警、客户反馈跟进', 'e.g. Prod Alerts / Bug Triage')}
+          placeholder={tr(loc, 'ruleNamePlaceholder')}
           value={read(rNameAtom)}
           onChange={(v) => set(rNameAtom, v)}
         />
       </Field>
 
-      <Field label={t('目标 Orca 项目', 'Target Orca Project')} required>
+      <Field label={tr(loc, 'targetProjectLabel')} required>
         <Select
-          label={t('目标 Orca 项目', 'Target Orca Project')}
+          label={tr(loc, 'targetProjectLabel')}
           labelHidden
           value={selectedProjId}
           disabled={snap.projects.length === 0}
@@ -1000,20 +986,20 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
 
       <Row gap="xs">
         <Box grow>
-          <Field label={t('基准分支（可选）', 'Base Branch (Optional)')}>
+          <Field label={tr(loc, 'baseBranchOptional')}>
             <Input
-              label={t('基准分支', 'Base Branch')}
+              label={tr(loc, 'baseBranchLabel')}
               labelHidden
-              placeholder={t('留空用仓库默认分支', 'Default branch')}
+              placeholder={tr(loc, 'baseBranchPlaceholder')}
               value={read(rBaseBranchAtom)}
               onChange={(v) => set(rBaseBranchAtom, v)}
             />
           </Field>
         </Box>
         <Box grow>
-          <Field label={t('执行 Agent', 'Coding Agent')}>
+          <Field label={tr(loc, 'codingAgentLabel')}>
             <Select
-              label={t('执行 Agent', 'Coding Agent')}
+              label={tr(loc, 'codingAgentLabel')}
               labelHidden
               value={read(rAgentAtom)}
               options={agentOptions}
@@ -1024,15 +1010,12 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
       </Row>
 
       <Field
-        label={t('发件人白名单（安全必填）', 'Allowed Senders (Required)')}
-        description={t(
-          '填完整邮箱或 @域名（逗号/换行分隔），例如 alerts@company.com, @partner.org',
-          'Exact email or @domain separated by commas/newlines, e.g. alerts@company.com, @partner.org'
-        )}
+        label={tr(loc, 'allowedSendersLabel')}
+        description={tr(loc, 'allowedSendersDesc')}
         required
       >
         <Textarea
-          label={t('发件人白名单', 'Allowed Senders')}
+          label={tr(loc, 'allowedSendersShort')}
           labelHidden
           rows={2}
           placeholder="alerts@example.com, @your-company.com"
@@ -1041,33 +1024,29 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
         />
       </Field>
 
-      <Field
-        label={t('主题必须包含的关键词（可选，逗号分隔）', 'Subject Keywords (All Required, Optional)')}
-      >
+      <Field label={tr(loc, 'subjectKeywordsLabel')}>
         <Input
-          label={t('主题关键词', 'Subject Keywords')}
+          label={tr(loc, 'subjectKeywordsShort')}
           labelHidden
-          placeholder={t('例如：崩溃, 线上告警（留空表示不限制主题）', 'e.g. crash, prod (empty = any subject)')}
+          placeholder={tr(loc, 'subjectKeywordsPlaceholder')}
           value={read(rSubjectKeywordsAtom)}
           onChange={(v) => set(rSubjectKeywordsAtom, v)}
         />
       </Field>
 
-      <Field
-        label={t('正文必须包含的关键词（可选，逗号分隔）', 'Body Keywords (All Required, Optional)')}
-      >
+      <Field label={tr(loc, 'bodyKeywordsLabel')}>
         <Input
-          label={t('正文关键词', 'Body Keywords')}
+          label={tr(loc, 'bodyKeywordsShort')}
           labelHidden
-          placeholder={t('留空则只按发件人与主题匹配，省流量', 'Optional body filter')}
+          placeholder={tr(loc, 'bodyKeywordsPlaceholder')}
           value={read(rBodyKeywordsAtom)}
           onChange={(v) => set(rBodyKeywordsAtom, v)}
         />
       </Field>
 
-      <Field label={t('Agent 执行策略', 'Execution Mode')}>
+      <Field label={tr(loc, 'executionModeLabel')}>
         <RadioGroup
-          label={t('Agent 执行策略', 'Execution Mode')}
+          label={tr(loc, 'executionModeLabel')}
           labelHidden
           value={read(rExecutionModeAtom)}
           options={modeOptions}
@@ -1075,17 +1054,14 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
         />
       </Field>
 
-      <Collapsible title={t('高级匹配、去重与提示词模板', 'Advanced Dedup & Prompt Options')}>
+      <Collapsible title={tr(loc, 'advancedRuleSection')}>
         <Stack gap="sm">
           <Field
-            label={t('自定义去重正则（可选）', 'Dedup Key Regex (Optional)')}
-            description={t(
-              '命中则按捕获组去重（例如 ISSUE-(\\d+)），留空默认按 Message-ID 去重。',
-              'If matched, capture group 1 becomes the dedup key; defaults to Message-ID.'
-            )}
+            label={tr(loc, 'dedupRegexLabel')}
+            description={tr(loc, 'dedupRegexDesc')}
           >
             <Input
-              label={t('去重正则', 'Dedup Regex')}
+              label={tr(loc, 'dedupRegexShort')}
               labelHidden
               placeholder="ISSUE-(\d+)|#(\d+)"
               value={read(rDedupRegexAtom)}
@@ -1094,56 +1070,50 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
           </Field>
 
           <Field
-            label={t('自定义任务模板（可选）', 'Custom Prompt Template (Optional)')}
-            description={t(
-              '可用占位符：{{ruleName}} {{projectName}} {{subject}} {{sender}} {{date}} {{body}} {{attachments}}',
-              'Placeholders: {{ruleName}} {{projectName}} {{subject}} {{sender}} {{date}} {{body}} {{attachments}}'
-            )}
+            label={tr(loc, 'promptTemplateLabel')}
+            description={tr(loc, 'promptTemplateDesc')}
           >
             <Textarea
-              label={t('自定义任务模板', 'Prompt Template')}
+              label={tr(loc, 'promptTemplateShort')}
               labelHidden
               rows={4}
-              placeholder={t(
-                '留空使用安全隔离默认提示词',
-                'Leave blank to use default isolated prompt'
-              )}
+              placeholder={tr(loc, 'promptTemplatePlaceholder')}
               value={read(rPromptTemplateAtom)}
               onChange={(v) => set(rPromptTemplateAtom, v)}
             />
           </Field>
 
           <Switch
-            label={t('创建工作区后立即在 Orca 中聚焦打开', 'Focus workspace automatically when created')}
+            label={tr(loc, 'openWorkspaceSwitch')}
             checked={read(rOpenWorkspaceAtom)}
             onChange={(c) => set(rOpenWorkspaceAtom, c)}
           />
           <Switch
-            label={t('启用此规则', 'Rule enabled')}
+            label={tr(loc, 'ruleEnabledSwitch')}
             checked={read(rEnabledAtom)}
             onChange={(c) => set(rEnabledAtom, c)}
           />
         </Stack>
       </Collapsible>
 
-      <Collapsible title={t('规则 Dry-Run 本地试算与 Prompt 预览', 'Dry-Run Match & Prompt Preview')}>
+      <Collapsible title={tr(loc, 'dryRunSection')}>
         <Stack gap="xs">
           <Input
-            label={t('模拟发件人邮箱', 'Sample From Address')}
+            label={tr(loc, 'sampleFromLabel')}
             placeholder="alerts@example.com"
             value={read(drySenderAtom)}
             onChange={(v) => set(drySenderAtom, v)}
           />
           <Input
-            label={t('模拟邮件主题', 'Sample Subject')}
+            label={tr(loc, 'sampleSubjectLabel')}
             placeholder="[Prod] Crash in Checkout ISSUE-402"
             value={read(drySubjectAtom)}
             onChange={(v) => set(drySubjectAtom, v)}
           />
           <Textarea
-            label={t('模拟邮件正文', 'Sample Body')}
+            label={tr(loc, 'sampleBodyLabel')}
             rows={2}
-            placeholder={t('输入一段测试正文...', 'Sample body text...')}
+            placeholder={tr(loc, 'sampleBodyPlaceholder')}
             value={read(dryBodyAtom)}
             onChange={(v) => set(dryBodyAtom, v)}
           />
@@ -1154,24 +1124,28 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
             disabled={busy !== null}
             onPress={() => executeRuleDryRun()}
           >
-            {t('试算匹配与 Prompt', 'Test Rule & Preview Prompt')}
+            {tr(loc, 'testRuleBtn')}
           </Button>
           {dryRes ? (
             <Stack gap="xs">
               <Callout
                 tone={dryRes.matched ? 'success' : 'warning'}
-                title={dryRes.matched ? t('命中规则', 'Matched') : t('未命中规则', 'Not Matched')}
+                title={
+                  dryRes.matched
+                    ? tr(loc, 'dryRunMatchedTitle')
+                    : tr(loc, 'dryRunNotMatchedTitle')
+                }
               >
                 {dryRes.reason}
               </Callout>
               <KeyValue
                 items={[
-                  { label: t('去重键', 'Dedup Key'), value: dryRes.dedupKey, code: true },
-                  { label: t('工作区名', 'Workspace'), value: dryRes.workspaceName, code: true }
+                  { label: tr(loc, 'dedupKeyLabel'), value: dryRes.dedupKey, code: true },
+                  { label: tr(loc, 'workspaceLabel'), value: dryRes.workspaceName, code: true }
                 ]}
               />
               <CodeView
-                label={t('生成提示词预览', 'Generated Prompt Preview')}
+                label={tr(loc, 'dryRunPromptPreviewLabel')}
                 code={dryRes.promptPreview}
                 wrap
                 maxHeight="sm"
@@ -1189,33 +1163,30 @@ function renderRuleEditor(snap: PluginSnapshot, busy: string | null) {
           disabled={busy !== null}
           onPress={() => saveRuleDraft()}
         >
-          {t('保存规则', 'Save Rule')}
+          {tr(loc, 'saveRuleBtn')}
         </Button>
         <Button
           variant="outline"
           disabled={busy !== null}
           onPress={() => set(editingRuleIdAtom, null)}
         >
-          {t('取消', 'Cancel')}
+          {tr(loc, 'cancelBtn')}
         </Button>
       </Row>
     </Stack>
   )
 }
 
-function renderRulesTab(snap: PluginSnapshot, busy: string | null) {
+function renderRulesTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
   if (read(editingRuleIdAtom) !== null) {
-    return renderRuleEditor(snap, busy)
+    return renderRuleEditor(snap, busy, loc)
   }
 
   return (
     <Stack gap="sm">
       <Row justify="between" align="center">
         <Text size="xs" muted>
-          {t(
-            '按顺序匹配第一条命中的已启用规则；每条规则均需配置发件人白名单。',
-            'First matching enabled rule wins. Sender allowlist is mandatory per rule.'
-          )}
+          {tr(loc, 'rulesHelpText')}
         </Text>
         <Button
           variant="solid"
@@ -1225,21 +1196,18 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null) {
           disabled={busy !== null}
           onPress={() => openNewRuleEditor(snap)}
         >
-          {t('新建规则', 'New Rule')}
+          {tr(loc, 'newRuleBtn')}
         </Button>
       </Row>
 
       {snap.rules.length === 0 ? (
         <EmptyState
           icon="filter"
-          title={t('还没有邮件路由规则', 'No routing rules configured')}
-          description={t(
-            '可同时为多个 Orca 仓库创建多条规则，按发件人与关键词自动分发任务。',
-            'Create one or more rules to route matching emails to different Orca projects.'
-          )}
+          title={tr(loc, 'emptyRulesTitle')}
+          description={tr(loc, 'emptyRulesDesc')}
         >
-          <Button size="sm" icon="add" onPress={() => openNewRuleEditor(snap)}>
-            {t('添加首条规则', 'Add First Rule')}
+          <Button size="sm" variant="solid" tone="accent" icon="add" onPress={() => openNewRuleEditor(snap)}>
+            {tr(loc, 'addFirstRuleBtn')}
           </Button>
         </EmptyState>
       ) : (
@@ -1259,11 +1227,11 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null) {
                     {rule.name}
                   </Text>
                   <Badge tone={rule.enabled ? 'success' : 'neutral'}>
-                    {rule.enabled ? t('已启用', 'Active') : t('已停用', 'Off')}
+                    {rule.enabled ? tr(loc, 'ruleActiveBadge') : tr(loc, 'ruleOffBadge')}
                   </Badge>
                 </Row>
                 <Switch
-                  label={t(`启用规则 ${rule.name}`, `Enable ${rule.name}`)}
+                  label={tr(loc, 'enableRuleAria', { name: rule.name })}
                   checked={rule.enabled}
                   disabled={busy !== null}
                   onChange={(c) => void toggleRuleEnabled(rule.id, c)}
@@ -1277,32 +1245,32 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null) {
                 gap="xs"
               >
                 <Text size="xs" muted>
-                  {`${t('触发条件：发件人', 'When from')} ${rule.allowedSenders.join(', ') || '-'}${
+                  {`${tr(loc, 'whenFrom')} ${rule.allowedSenders.join(', ') || '-'}${
                     rule.subjectKeywords.length > 0
-                      ? ` · ${t('主题含', 'Subject')} [${rule.subjectKeywords.join(' + ')}]`
+                      ? ` · ${tr(loc, 'subjectContains')} [${rule.subjectKeywords.join(' + ')}]`
                       : ''
                   }${
                     rule.bodyKeywords.length > 0
-                      ? ` · ${t('正文含', 'Body')} [${rule.bodyKeywords.join(' + ')}]`
+                      ? ` · ${tr(loc, 'bodyContains')} [${rule.bodyKeywords.join(' + ')}]`
                       : ''
                   }`}
                 </Text>
                 <Row gap="xs" wrap align="center">
                   <Text size="xs" muted>
-                    {t('路由至 →', 'Route to →')}
+                    {tr(loc, 'routeTo')}
                   </Text>
                   <Badge tone="accent">{rule.projectName || rule.projectId}</Badge>
                   {rule.baseBranch ? <Badge tone="neutral">{rule.baseBranch}</Badge> : null}
                   <Badge tone="neutral">
-                    {rule.agent || t('仅建工作区', 'Workspace only')}
+                    {rule.agent || tr(loc, 'workspaceOnlyTag')}
                   </Badge>
                   <Badge tone={rule.executionMode === 'plan-first' ? 'neutral' : 'warning'}>
                     {rule.executionMode === 'plan-first'
-                      ? t('先出方案', 'Plan First')
-                      : t('自动修复', 'Auto Fix')}
+                      ? tr(loc, 'planFirstBadge')
+                      : tr(loc, 'autoFixBadge')}
                   </Badge>
                   {rule.dedupRegex ? (
-                    <Badge tone="neutral">{`${t('正则去重', 'Dedup')}: ${rule.dedupRegex}`}</Badge>
+                    <Badge tone="neutral">{`${tr(loc, 'dedupBadgePrefix')}: ${rule.dedupRegex}`}</Badge>
                   ) : null}
                 </Row>
               </Box>
@@ -1315,7 +1283,7 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null) {
                   disabled={busy !== null}
                   onPress={() => openExistingRuleEditor(rule)}
                 >
-                  {t('编辑 / 试算', 'Edit / Test')}
+                  {tr(loc, 'editTestBtn')}
                 </Button>
                 <Button
                   size="xs"
@@ -1325,7 +1293,7 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null) {
                   disabled={busy !== null}
                   onPress={() => deleteRuleById(rule.id)}
                 >
-                  {t('删除', 'Delete')}
+                  {tr(loc, 'deleteBtn')}
                 </Button>
               </Row>
             </Box>
@@ -1336,20 +1304,20 @@ function renderRulesTab(snap: PluginSnapshot, busy: string | null) {
   )
 }
 
-function getDiscoverySourceBadge(source: MailboxDiscoveryResult['source']): string {
+function getDiscoverySourceBadge(source: MailboxDiscoveryResult['source'], loc: UiLocale): string {
   switch (source) {
     case 'domain':
-      return t('常用域名直配', 'Direct Domain')
+      return tr(loc, 'sourceDomain')
     case 'srv':
       return 'DNS SRV'
     case 'mx':
       return 'DNS MX'
     default:
-      return t('需手动填写', 'Manual Setup')
+      return tr(loc, 'sourceManual')
   }
 }
 
-function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
+function renderMailboxTab(snap: PluginSnapshot, busy: string | null, loc: UiLocale) {
   const presetId = read(mbPresetAtom)
   const presetInfo = PROVIDER_PRESETS[presetId] ?? PROVIDER_PRESETS.custom
   const discovery = read(discoveryAtom)
@@ -1360,32 +1328,33 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
 
   const presetOptions = Object.values(PROVIDER_PRESETS).map((p) => ({
     value: p.id,
-    label: isZh() ? p.labelZh : p.labelEn
+    label: getProviderLabel(p.id, loc)
   }))
 
   const tlsOptions: readonly { value: TlsMode; label: string }[] = [
     { value: 'tls', label: 'SSL / TLS (993)' },
     { value: 'starttls', label: 'STARTTLS (143)' },
-    { value: 'plain', label: t('明文 TCP（仅限本机代理测试）', 'Plain TCP (Local proxy/test only)') }
+    { value: 'plain', label: tr(loc, 'tlsPlainOption') }
   ]
 
-  const activeHint = discovery
-    ? isZh()
-      ? discovery.hintZh
-      : discovery.hintEn
-    : isZh()
-      ? presetInfo.hintZh
-      : presetInfo.hintEn
+  const discoveryDisplay = discovery ? getDiscoveryDisplay(discovery, loc) : null
+  const activeHint = discoveryDisplay
+    ? discoveryDisplay.hint
+    : getProviderHint(presetInfo.id, loc)
   const activeHelpUrl = discovery ? discovery.authHelpUrl : presetInfo.authHelpUrl
-  const activeTitle = discovery
-    ? isZh()
-      ? discovery.providerNameZh
-      : discovery.providerNameEn
+  const activeTitle = discoveryDisplay
+    ? discoveryDisplay.title
     : currentHost
-      ? isZh()
-        ? presetInfo.labelZh
-        : presetInfo.labelEn
-      : t('输入邮箱地址即可自动识别配置', 'Enter your email to auto-detect IMAP settings')
+      ? getProviderLabel(presetInfo.id, loc)
+      : tr(loc, 'discoverAutoTitle')
+
+  const fullLangOptions = [
+    {
+      value: 'auto',
+      label: tr(loc, 'langFollowOrca', { host: env.locale || 'auto' })
+    },
+    ...LOCALE_NATIVE_OPTIONS
+  ]
 
   return (
     <Stack gap="sm">
@@ -1402,45 +1371,38 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
               {snap.mailbox.username || snap.mailbox.host}
             </Text>
             <Badge tone={snap.mailbox.enabled ? 'success' : 'neutral'}>
-              {snap.mailbox.enabled ? t('已连接监听中', 'Connected') : t('已连接（暂停）', 'Saved (Paused)')}
+              {snap.mailbox.enabled
+                ? tr(loc, 'connectedStatusActive')
+                : tr(loc, 'connectedStatusPaused')}
             </Badge>
           </Row>
           <Row gap="xs" wrap align="center">
             <Badge tone="neutral">{`${snap.mailbox.host}:${snap.mailbox.port}/${snap.mailbox.folder}`}</Badge>
-            <Badge tone="success">{t('系统钥匙串加密', 'OS Keyring')}</Badge>
+            <Badge tone="success">{tr(loc, 'osKeyringBadge')}</Badge>
             <Badge tone="neutral">{`UID ${snap.cursor.lastUid}`}</Badge>
           </Row>
         </Box>
       ) : (
-        <Callout tone="accent" icon="zap" title={t('3 步快速接入任意邮箱', '3-Step Quick Setup')}>
-          {t(
-            '① 输入个人或公司邮箱自动识别服务器 → ② 粘贴应用专用密码 / 授权码 → ③ 点「验证并保存启用」。',
-            '① Enter your email to auto-detect IMAP → ② Paste App Password → ③ Click Connect & Enable.'
-          )}
+        <Callout tone="accent" icon="zap" title={tr(loc, 'quickSetupTitle')}>
+          {tr(loc, 'quickSetupDesc')}
         </Callout>
       )}
 
       {snap.secretProtection === 'unavailable' ? (
-        <Callout tone="warning" title={t('系统钥匙串不可用', 'OS Keyring Unavailable')}>
-          {t(
-            '当前宿主未能启用系统钥匙串加密，请确认系统钥匙串解锁后再保存邮箱密码。',
-            'OS keyring protection is unavailable on this host.'
-          )}
+        <Callout tone="warning" title={tr(loc, 'keyringUnavailableTitle')}>
+          {tr(loc, 'keyringUnavailableDesc')}
         </Callout>
       ) : null}
 
       <Field
-        label={t('邮箱地址', 'Email Address')}
-        description={t(
-          '输入个人邮箱即时识别；输入公司/企业邮箱后点「自动识别」通过 DNS 探测服务商。',
-          'Supports consumer providers automatically and corporate domains via DNS MX/SRV lookup.'
-        )}
+        label={tr(loc, 'emailAddressLabel')}
+        description={tr(loc, 'emailAddressDesc')}
         required
       >
         <Row gap="xs" align="center">
           <Box grow>
             <Input
-              label={t('邮箱地址', 'Email Address')}
+              label={tr(loc, 'emailAddressLabel')}
               labelHidden
               placeholder="name@company.com"
               value={read(mbUsernameAtom)}
@@ -1455,7 +1417,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
             disabled={busy !== null}
             onPress={() => discoverMailboxSettings()}
           >
-            {busy === 'discover' ? t('探测中...', 'Detecting...') : t('自动识别', 'Detect')}
+            {busy === 'discover' ? tr(loc, 'detectingBtn') : tr(loc, 'detectBtn')}
           </Button>
         </Row>
       </Field>
@@ -1469,7 +1431,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
           {discovery ? (
             <Row gap="xs" wrap align="center">
               <Badge tone={discovery.found ? 'success' : 'warning'}>
-                {getDiscoverySourceBadge(discovery.source)}
+                {getDiscoverySourceBadge(discovery.source, loc)}
               </Badge>
               {discovery.host ? (
                 <Badge tone="neutral">{`${discovery.host}:${discovery.port}`}</Badge>
@@ -1489,36 +1451,28 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
 
           {activeHelpUrl ? (
             <Link href={activeHelpUrl}>
-              {t('前往邮箱网页设置获取授权码 / 应用密码 ↗', 'Open provider settings for App Password ↗')}
+              {tr(loc, 'openAuthHelpLink')}
             </Link>
           ) : null}
         </Stack>
       </Callout>
 
       <Field
-        label={t('应用专用密码 / 授权码', 'App Password / Auth Code')}
+        label={tr(loc, 'appPasswordLabel')}
         description={
-          snap.hasPassword
-            ? t(
-                '密码已加密保存在系统钥匙串；留空可直接沿用已有密码重新验证。',
-                'Saved in OS keyring. Leave blank to reuse existing password.'
-              )
-            : t(
-                '密码仅存入 Orca 系统钥匙串（secrets:own），绝不落盘到明文配置。',
-                'Stored strictly in OS keyring (secrets:own), never written to plaintext config.'
-              )
+          snap.hasPassword ? tr(loc, 'appPasswordDescSaved') : tr(loc, 'appPasswordDescNew')
         }
       >
         <Row gap="xs" align="center">
           <Box grow>
             <Input
-              label={t('应用专用密码 / 授权码', 'App Password / Auth Code')}
+              label={tr(loc, 'appPasswordLabel')}
               labelHidden
               type="password"
               placeholder={
                 snap.hasPassword
-                  ? t('已保存在钥匙串（输入新密码可覆盖）', 'Saved in keyring (enter new to replace)')
-                  : t('粘贴邮箱授权码或应用专用密码', 'Paste App Password or IMAP auth code')
+                  ? tr(loc, 'appPasswordPlaceholderSaved')
+                  : tr(loc, 'appPasswordPlaceholderNew')
               }
               value={read(mbPasswordAtom)}
               onChange={(val) => {
@@ -1528,7 +1482,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
               onSubmit={() => void connectAndSaveMailbox()}
             />
           </Box>
-          {snap.hasPassword ? <Badge tone="success">{t('已保存', 'Saved')}</Badge> : null}
+          {snap.hasPassword ? <Badge tone="success">{tr(loc, 'savedBadge')}</Badge> : null}
         </Row>
       </Field>
 
@@ -1541,8 +1495,8 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
           onPress={() => connectAndSaveMailbox()}
         >
           {busy === 'connectAndSave'
-            ? t('验证并连接中...', 'Connecting...')
-            : t('验证并保存启用', 'Connect & Enable')}
+            ? tr(loc, 'connectingBtn')
+            : tr(loc, 'connectAndEnableBtn')}
         </Button>
         <Button
           variant="outline"
@@ -1550,14 +1504,14 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
           disabled={busy !== null}
           onPress={() => testMailboxConnection()}
         >
-          {busy === 'testMailbox' ? t('测试中...', 'Testing...') : t('仅测试连接', 'Test Only')}
+          {busy === 'testMailbox' ? tr(loc, 'testingBtn') : tr(loc, 'testOnlyBtn')}
         </Button>
         <Button
           variant="ghost"
           disabled={busy !== null}
           onPress={() => saveMailboxConfig()}
         >
-          {busy === 'saveMailbox' ? t('保存中...', 'Saving...') : t('仅保存', 'Save Only')}
+          {busy === 'saveMailbox' ? tr(loc, 'savingBtn') : tr(loc, 'saveOnlyBtn')}
         </Button>
         {snap.hasPassword ? (
           <Button
@@ -1566,20 +1520,23 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
             disabled={busy !== null}
             onPress={() => clearSavedPassword()}
           >
-            {t('清除密码', 'Clear Password')}
+            {tr(loc, 'clearPasswordBtn')}
           </Button>
         ) : null}
       </Row>
 
       {testResult ? (
         testResult.ok ? (
-          <Callout tone="success" title={t('IMAP 连接测试成功', 'IMAP Connection Verified')}>
+          <Callout tone="success" title={tr(loc, 'imapVerifiedTitle')}>
             <Stack gap="xs">
               <Text size="xs">
-                {t(
-                  `延迟 ${testResult.latencyMs}ms · 邮件数 ${testResult.exists} · ${testResult.idleSupported ? '支持 IDLE 实时推送' : '不支持 IDLE，将使用定时轮询'}`,
-                  `Latency ${testResult.latencyMs}ms · Messages ${testResult.exists} · ${testResult.idleSupported ? 'IDLE Push Ready' : 'Polling Fallback'}`
-                )}
+                {tr(loc, 'imapVerifiedSummary', {
+                  latency: testResult.latencyMs,
+                  exists: testResult.exists,
+                  idleText: testResult.idleSupported
+                    ? tr(loc, 'imapIdleReady')
+                    : tr(loc, 'imapPollingFallback')
+                })}
               </Text>
               <KeyValue
                 items={[
@@ -1591,23 +1548,21 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
             </Stack>
           </Callout>
         ) : (
-          <Callout tone="danger" title={t('IMAP 连接失败', 'IMAP Connection Failed')}>
-            {friendlyError ||
-              testResult.error ||
-              t('连接失败，请检查服务器地址、端口与授权码。', 'Connection failed.')}
+          <Callout tone="danger" title={tr(loc, 'imapFailedTitle')}>
+            {friendlyError || testResult.error || tr(loc, 'imapFailedFallback')}
           </Callout>
         )
       ) : null}
 
       <Collapsible
-        title={t('高级连接参数（自定义服务器、端口与并发）', 'Advanced Settings (Server, Port & Concurrency)')}
+        title={tr(loc, 'advancedConnTitle')}
         open={read(advancedOpenAtom)}
         onChange={(open) => set(advancedOpenAtom, open)}
       >
         <Stack gap="sm">
-          <Field label={t('邮箱服务商预设', 'Email Provider Preset')}>
+          <Field label={tr(loc, 'presetLabel')}>
             <Select
-              label={t('邮箱服务商预设', 'Email Provider Preset')}
+              label={tr(loc, 'presetLabel')}
               labelHidden
               value={presetId}
               options={presetOptions}
@@ -1617,9 +1572,9 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
 
           <Row gap="xs">
             <Box grow>
-              <Field label={t('IMAP 服务器地址', 'IMAP Host')} required>
+              <Field label={tr(loc, 'imapHostLabel')} required>
                 <Input
-                  label={t('IMAP 服务器地址', 'IMAP Host')}
+                  label={tr(loc, 'imapHostLabel')}
                   labelHidden
                   placeholder="imap.gmail.com"
                   value={read(mbHostAtom)}
@@ -1631,9 +1586,9 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
               </Field>
             </Box>
             <Box width={96}>
-              <Field label={t('端口', 'Port')} required>
+              <Field label={tr(loc, 'portLabel')} required>
                 <Input
-                  label={t('端口', 'Port')}
+                  label={tr(loc, 'portLabel')}
                   labelHidden
                   placeholder="993"
                   value={read(mbPortAtom)}
@@ -1648,9 +1603,9 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
 
           <Row gap="xs">
             <Box grow>
-              <Field label={t('加密传输方式', 'Encryption')}>
+              <Field label={tr(loc, 'encryptionLabel')}>
                 <Select
-                  label={t('加密传输方式', 'Encryption')}
+                  label={tr(loc, 'encryptionLabel')}
                   labelHidden
                   value={read(mbTlsModeAtom)}
                   options={tlsOptions}
@@ -1662,9 +1617,9 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
               </Field>
             </Box>
             <Box width={120}>
-              <Field label={t('监听目录', 'Folder')} required>
+              <Field label={tr(loc, 'folderLabel')} required>
                 <Input
-                  label={t('监听目录', 'Folder')}
+                  label={tr(loc, 'folderLabel')}
                   labelHidden
                   placeholder="INBOX"
                   value={read(mbFolderAtom)}
@@ -1679,9 +1634,9 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
 
           <Row gap="xs">
             <Box grow>
-              <Field label={t('轮询间隔（秒，不支持 IDLE 时生效）', 'Poll Interval (sec)')}>
+              <Field label={tr(loc, 'pollIntervalLabel')}>
                 <Input
-                  label={t('轮询间隔', 'Poll Interval')}
+                  label={tr(loc, 'pollIntervalShort')}
                   labelHidden
                   value={read(mbPollSecAtom)}
                   onChange={(val) => {
@@ -1692,9 +1647,9 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
               </Field>
             </Box>
             <Box grow>
-              <Field label={t('最大同时运行工作区数', 'Max Concurrent Tasks')}>
+              <Field label={tr(loc, 'maxConcurrentLabel')}>
                 <Input
-                  label={t('最大并发数', 'Max Concurrent')}
+                  label={tr(loc, 'maxConcurrentShort')}
                   labelHidden
                   value={read(mbMaxConcurrentAtom)}
                   onChange={(val) => {
@@ -1707,7 +1662,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
           </Row>
 
           <Switch
-            label={t('登录后自动发送 RFC 2971 IMAP ID（163/QQ/企业邮必需）', 'Send RFC 2971 IMAP ID after login')}
+            label={tr(loc, 'sendImapIdSwitch')}
             checked={read(mbSendImapIdAtom)}
             onChange={(c) => {
               set(mailboxDirtyAtom, true)
@@ -1715,7 +1670,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
             }}
           />
           <Switch
-            label={t('允许自签名 TLS 证书（仅内网自建邮局时勾选）', 'Allow self-signed TLS certificates')}
+            label={tr(loc, 'allowSelfSignedSwitch')}
             checked={read(mbAllowSelfSignedAtom)}
             onChange={(c) => {
               set(mailboxDirtyAtom, true)
@@ -1723,7 +1678,7 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
             }}
           />
           <Switch
-            label={t('启用后台监听', 'Enable background monitoring')}
+            label={tr(loc, 'enableBgSwitch')}
             checked={read(mbEnabledAtom)}
             onChange={(c) => {
               set(mailboxDirtyAtom, true)
@@ -1736,26 +1691,16 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
       <Box border radius="md" padding="sm" background="card" gap="xs">
         <Row justify="between" align="center" gap="xs">
           <Text weight="semibold" size="sm">
-            {t('界面语言与偏好', 'Language & Preferences')}
+            {tr(loc, 'langPrefsTitle')}
           </Text>
-          <Badge tone="neutral">{isZh() ? '简体中文' : 'English'}</Badge>
+          <Badge tone="neutral">{loc}</Badge>
         </Row>
-        <Field label={t('界面显示语言', 'Interface Language')}>
+        <Field label={tr(loc, 'langSelectField')}>
           <Select
-            label={t('界面显示语言', 'Interface Language')}
+            label={tr(loc, 'langSelectField')}
             labelHidden
-            value={read(localePrefAtom)}
-            options={[
-              {
-                value: 'auto',
-                label: t(
-                  `跟随 Orca（当前：${env.locale || 'auto'}）`,
-                  `Follow Orca (${env.locale || 'auto'})`
-                )
-              },
-              { value: 'zh', label: '简体中文' },
-              { value: 'en', label: 'English' }
-            ]}
+            value={normalizeLocalePref(read(localePrefAtom))}
+            options={fullLangOptions}
             onChange={(val) => set(localePrefAtom, val as LocalePref)}
           />
         </Field>
@@ -1765,6 +1710,8 @@ function renderMailboxTab(snap: PluginSnapshot, busy: string | null) {
 }
 
 export default function Panel() {
+  const loc = currentLocale()
+  const prefValue = normalizeLocalePref(read(localePrefAtom))
   const snap = read(snapshotAtom)
   const isLoading = read(loadingAtom)
   const busy = read(busyAtom)
@@ -1775,8 +1722,8 @@ export default function Panel() {
     return (
       <Stack gap="md">
         <Heading level={1}>Mail Trigger</Heading>
-        <Skeleton shape="block" lines={3} label={t('加载中', 'Loading')} />
-        <Skeleton shape="text" lines={4} label={t('加载列表', 'Loading tasks')} />
+        <Skeleton shape="block" lines={3} label={tr(loc, 'loadingLabel')} />
+        <Skeleton shape="text" lines={4} label={tr(loc, 'loadingTasksLabel')} />
       </Stack>
     )
   }
@@ -1785,17 +1732,17 @@ export default function Panel() {
     return (
       <Stack gap="md">
         <Heading level={1}>Mail Trigger</Heading>
-        <Callout tone="danger" title={t('无法连接后台 Worker', 'Worker Unavailable')}>
-          {feedback?.text ?? t('请尝试点击刷新重载状态。', 'Try refreshing to reconnect.')}
+        <Callout tone="danger" title={tr(loc, 'workerUnavailableTitle')}>
+          {feedback?.text ?? tr(loc, 'workerUnavailableDesc')}
         </Callout>
         <Button icon="refresh" onPress={() => refreshSnapshot()}>
-          {t('重试连接', 'Retry')}
+          {tr(loc, 'retryConnect')}
         </Button>
       </Stack>
     )
   }
 
-  const phaseMeta = getPhaseMeta(snap.phase)
+  const phaseMeta = getPhaseMeta(snap.phase, loc)
   const enabledRulesCount = snap.rules.filter((r) => r.enabled).length
   const dedupedCount = snap.tasks.filter((item) => item.status === 'duplicate_skipped').length
   const lastCheckMs = snap.lastCheckAt ? Date.parse(snap.lastCheckAt) : Number.NaN
@@ -1809,7 +1756,7 @@ export default function Panel() {
   return (
     <Stack gap="sm">
       <Box border={heroBorder} radius="lg" padding="sm" background="card" gap="sm">
-        <Row justify="between" align="center" gap="xs">
+        <Row justify="between" align="center" wrap gap="xs">
           <Row gap="xs" align="center">
             <Image src="assets/icon.png" alt="" size="xs" rounded />
             <Stack gap="none">
@@ -1817,32 +1764,30 @@ export default function Panel() {
               <Text size="xs" muted truncate>
                 {snap.mailbox.host
                   ? `${snap.mailbox.username || '-'} @ ${snap.mailbox.host}`
-                  : t('任意 IMAP 邮箱自动创建 Orca 任务', 'Route IMAP emails into Orca tasks')}
+                  : tr(loc, 'heroSubtitleEmpty')}
               </Text>
             </Stack>
           </Row>
           <Row gap="xs" align="center">
             <Badge tone={phaseMeta.tone}>{phaseMeta.label}</Badge>
-            <Button
-              size="xs"
-              variant="ghost"
-              icon="globe"
-              tooltip={t('切换语言 (中文 / English)', 'Switch language (EN / 中文)')}
-              onPress={() => toggleQuickLanguage()}
-            >
-              {isZh() ? 'EN' : '中文'}
-            </Button>
+            <Select
+              label={tr(loc, 'langSelectLabel')}
+              labelHidden
+              value={prefValue}
+              options={LOCALE_SHORT_OPTIONS}
+              onChange={(val) => set(localePrefAtom, val as LocalePref)}
+            />
           </Row>
         </Row>
 
         <Row gap="xs" wrap>
           <Box grow minWidth={110} border radius="md" padding="sm" background="muted" gap="none">
             <Text size="xs" muted>
-              {t('累计触发', 'Tasks')}
+              {tr(loc, 'kpiTasksLabel')}
             </Text>
             <Heading level={2}>{String(snap.tasks.length)}</Heading>
             <Text size="xs" muted>
-              {t('已记录任务', 'Total logged')}
+              {tr(loc, 'kpiTasksSub')}
             </Text>
           </Box>
 
@@ -1857,29 +1802,31 @@ export default function Panel() {
           >
             <Row justify="between" align="center" gap="xs">
               <Text size="xs" muted>
-                {t('运行中并发', 'Running')}
+                {tr(loc, 'kpiRunningLabel')}
               </Text>
-              {snap.activeWorktreeCount > 0 ? <Badge tone="accent">{t('活跃', 'Live')}</Badge> : null}
+              {snap.activeWorktreeCount > 0 ? (
+                <Badge tone="accent">{tr(loc, 'kpiRunningLive')}</Badge>
+              ) : null}
             </Row>
             <Heading level={2}>{String(snap.activeWorktreeCount)}</Heading>
             <Text size="xs" muted>
-              {t(`上限 ${snap.mailbox.maxConcurrent}`, `Limit ${snap.mailbox.maxConcurrent}`)}
+              {tr(loc, 'kpiRunningLimit', { max: snap.mailbox.maxConcurrent })}
             </Text>
           </Box>
 
           <Box grow minWidth={110} border radius="md" padding="sm" background="muted" gap="none">
             <Text size="xs" muted>
-              {t('启用规则', 'Rules')}
+              {tr(loc, 'kpiRulesLabel')}
             </Text>
             <Heading level={2}>{`${enabledRulesCount}/${snap.rules.length}`}</Heading>
             <Text size="xs" muted>
-              {t(`${snap.projects.length} 个项目`, `${snap.projects.length} projects`)}
+              {tr(loc, 'kpiRulesProjects', { count: snap.projects.length })}
             </Text>
           </Box>
 
           <Box grow minWidth={110} border radius="md" padding="sm" background="muted" gap="none">
             <Text size="xs" muted>
-              {t('拦截重复', 'Deduped')}
+              {tr(loc, 'kpiDedupedLabel')}
             </Text>
             <Heading level={2}>{String(dedupedCount)}</Heading>
             <Text size="xs" muted>{`UID ${snap.cursor.lastUid}`}</Text>
@@ -1887,11 +1834,11 @@ export default function Panel() {
         </Row>
 
         {snap.phase === 'polling' || snap.phase === 'connecting' ? (
-          <Progress label={t('正在巡检邮箱', 'Syncing mailbox')} labelHidden />
+          <Progress label={tr(loc, 'syncingMailbox')} labelHidden />
         ) : null}
 
         <Row justify="between" align="center" wrap gap="xs">
-          <Toolbar label={t('监听控制栏', 'Mail Trigger controls')} gap="xs">
+          <Toolbar label={tr(loc, 'controlsToolbarLabel')} gap="xs">
             <Button
               size="sm"
               variant={snap.mailbox.enabled ? 'outline' : 'solid'}
@@ -1899,7 +1846,7 @@ export default function Panel() {
               disabled={busy !== null || snap.phase === 'unconfigured'}
               onPress={() => toggleListening()}
             >
-              {snap.mailbox.enabled ? t('暂停', 'Pause') : t('启动', 'Start')}
+              {snap.mailbox.enabled ? tr(loc, 'btnPause') : tr(loc, 'btnStart')}
             </Button>
             <Button
               size="sm"
@@ -1908,11 +1855,11 @@ export default function Panel() {
               disabled={busy !== null || snap.phase === 'unconfigured'}
               onPress={() => runCheckNow()}
             >
-              {busy === 'check' ? t('巡检中...', 'Checking...') : t('立即检查', 'Check')}
+              {busy === 'check' ? tr(loc, 'btnChecking') : tr(loc, 'btnCheck')}
             </Button>
             <IconButton
               icon="activity"
-              label={t('刷新面板状态', 'Refresh status')}
+              label={tr(loc, 'btnRefreshTooltip')}
               size="sm"
               variant="ghost"
               disabled={busy !== null}
@@ -1936,7 +1883,7 @@ export default function Panel() {
       </Box>
 
       {snap.lastError ? (
-        <Callout tone="danger" title={t('最近同步错误', 'Sync Error')}>
+        <Callout tone="danger" title={tr(loc, 'syncErrorTitle')}>
           {snap.lastError}
         </Callout>
       ) : null}
@@ -1949,7 +1896,7 @@ export default function Panel() {
             </Box>
             <IconButton
               icon="close"
-              label={t('关闭提示', 'Dismiss')}
+              label={tr(loc, 'dismissLabel')}
               size="xs"
               variant="ghost"
               onPress={() => set(feedbackAtom, null)}
@@ -1961,21 +1908,21 @@ export default function Panel() {
       <Separator />
 
       <Tabs
-        label={t('Mail Trigger 功能区', 'Mail Trigger sections')}
+        label={tr(loc, 'sectionsLabel')}
         value={currentTab}
         onChange={(val) => {
           set(activeTab, val as TabId)
           set(feedbackAtom, null)
         }}
       >
-        <Tab value="tasks" label={t(`任务 (${snap.tasks.length})`, `Tasks (${snap.tasks.length})`)} icon="zap">
-          {renderTasksTab(snap, busy)}
+        <Tab value="tasks" label={tr(loc, 'tabTasks', { count: snap.tasks.length })} icon="zap">
+          {renderTasksTab(snap, busy, loc)}
         </Tab>
-        <Tab value="rules" label={t(`规则 (${snap.rules.length})`, `Rules (${snap.rules.length})`)} icon="filter">
-          {renderRulesTab(snap, busy)}
+        <Tab value="rules" label={tr(loc, 'tabRules', { count: snap.rules.length })} icon="filter">
+          {renderRulesTab(snap, busy, loc)}
         </Tab>
-        <Tab value="mailbox" label={t('邮箱设置', 'Mailbox')} icon="settings">
-          {renderMailboxTab(snap, busy)}
+        <Tab value="mailbox" label={tr(loc, 'tabMailbox')} icon="settings">
+          {renderMailboxTab(snap, busy, loc)}
         </Tab>
       </Tabs>
     </Stack>

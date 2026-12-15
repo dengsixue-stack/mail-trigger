@@ -1,6 +1,7 @@
 /**
  * 面板与后台 Worker 之间的强类型 RPC 契约
  */
+import type { UiLocale } from './i18n.ts'
 import type {
   ImapTestResult,
   MailboxConfig,
@@ -56,7 +57,7 @@ declare module 'orca' {
       input: {
         mailbox: MailboxConfig
         password?: string
-        locale?: 'zh' | 'en'
+        locale?: UiLocale
       }
       output: ImapTestResult
     }
@@ -66,7 +67,7 @@ declare module 'orca' {
         mailbox: MailboxConfig
         password?: string
         enableOnSuccess?: boolean
-        locale?: 'zh' | 'en'
+        locale?: UiLocale
       }
       output: MailboxConnectAndSaveResult
     }
@@ -101,7 +102,7 @@ declare module 'orca' {
         subject: string
         sender: string
         body: string
-        locale?: 'zh' | 'en'
+        locale?: UiLocale
       }
       output: RuleDryRunResult
     }

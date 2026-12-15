@@ -9,6 +9,7 @@ Turn matching IMAP emails into isolated Orca workspaces and coding-agent tasks �
 ## Features / 核心特性
 
 - **Zero-friction email setup & DNS auto-discovery / 极简邮箱接入与自动探测**：只需输入邮箱地址与授权码——个人邮箱即时匹配，企业自定义域名自动通过 RFC 6186 SRV 与 DNS MX 记录识别阿里企业邮、腾讯企业邮、飞书邮箱、网易企业邮、Google Workspace、Microsoft 365 等，并支持一键「验证并保存启用」。
+- **8 UI languages + Auto host detection / 8 种界面语言与自动跟随**：支持 **简体中文 / 繁體中文 / English / 日本語 / 한국어 / Deutsch / Français / Español**，默认跟随 Orca 界面语言并在面板右上角及「邮箱与设置」中随时切换，连同 Dry-Run 匹配诊断与 IMAP 报错提示全面本地化。
 - **Works with any IMAP provider / 兼容任意 IMAP 邮箱**：内置 Gmail、Outlook / Microsoft 365、iCloud、QQ 邮箱、网易 163 / 126、阿里企业邮 / 阿里云邮箱、腾讯企业邮、飞书企业邮、网易企业邮、Fastmail、Zoho、Yahoo 及自定义 IMAP。
 - **RFC 3501 + IDLE + RFC 2971 ID**：内置纯 TypeScript IMAP 客户端，优先通过 `IDLE` 实时推送（支持断线指数退避与轮询降级），登录自动发送 `ID` 解决 163/126/QQ `Unsafe Login`，全程使用只读 `EXAMINE` 与 `BODY.PEEK[]`（不改写邮件已读状态）。
 - **Full CJK & MIME decoding / 完整中文编码与附件支持**：原生解析 RFC 2047、RFC 2231、`UTF-8`、`GB18030 / GBK / GB2312`、`Big5`、`base64`、`quoted-printable` 及 HTML 回退正文，自动将安全净化的附件落盘到临时目录并注入提示词。

@@ -1,6 +1,7 @@
 /**
  * 邮件触发规则校验、路由匹配、去重键计算与安全 Prompt 构造
  */
+import { tr, type UiLocale } from './i18n.ts'
 import type { MailboxConfig, ParsedEmail, ParsedEmailHeader, TriggerRule } from './types.ts'
 
 const MAX_EMAIL_BODY_CHARS = 16_000
@@ -99,39 +100,32 @@ export function headerPotentiallyMatchesRule(header: ParsedEmailHeader, rule: Tr
   return true
 }
 
-/** 使用完整邮件内容对单条规则做精确匹配并给出中文/英文原因说明 */
+/** 使用完整邮件内容对单条规则做精确匹配并给出多语言本地化原因说明 */
 export function matchEmailToRule(
   email: Pick<ParsedEmail, 'fromAddress' | 'subject' | 'textBody'>,
   rule: TriggerRule,
-  locale: 'zh' | 'en' = 'zh'
+  locale: UiLocale = 'zh-CN'
 ): { matched: boolean; reason: string } {
-  const en = locale === 'en'
   if (!rule.enabled) {
-    return { matched: false, reason: en ? 'Rule is disabled' : '规则已停用' }
+    return { matched: false, reason: tr(locale, 'reasonRuleDisabled') }
   }
   if (!senderMatches(email.fromAddress, rule.allowedSenders)) {
     return {
       matched: false,
-      reason: en
-        ? `Sender "${email.fromAddress || 'unknown'}" is not in the allowlist`
-        : `发件人 "${email.fromAddress || '未知'}" 不在允许列表内`
+      reason: tr(locale, 'reasonSenderNotAllowed', {
+        sender: email.fromAddress || 'unknown'
+      })
     }
   }
   if (!containsAllKeywords(email.subject, rule.subjectKeywords)) {
-    return {
-      matched: false,
-      reason: en ? 'Subject did not match all required keywords' : '邮件主题未命中全部关键词'
-    }
+    return { matched: false, reason: tr(locale, 'reasonSubjectMismatch') }
   }
   if (!containsAllKeywords(email.textBody, rule.bodyKeywords)) {
-    return {
-      matched: false,
-      reason: en ? 'Body did not match all required keywords' : '邮件正文未命中全部关键词'
-    }
+    return { matched: false, reason: tr(locale, 'reasonBodyMismatch') }
   }
   return {
     matched: true,
-    reason: en ? `Matched rule "${rule.name}"` : `命中规则「${rule.name}」`
+    reason: tr(locale, 'reasonMatchedRule', { name: rule.name })
   }
 }
 

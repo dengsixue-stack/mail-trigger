@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { JsonValue, OrcaWorkerApi } from 'orca/worker'
 import { discoverMailboxByEmail } from './discover.ts'
+import { getProviderHint, resolveLocale, tr, type UiLocale } from './i18n.ts'
 import { ImapClient } from './imap.ts'
 import type { ImapExamineResult, ImapIdleResult } from './imap.ts'
 import './protocol.ts'
@@ -933,42 +934,11 @@ export function createMailTriggerController(
   function formatFriendlyImapError(
     rawError: string,
     presetId: ProviderPresetId,
-    locale: 'zh' | 'en' = 'zh'
+    locale: UiLocale = 'zh-CN'
   ): string {
     const lower = rawError.toLowerCase()
-    const preset = PROVIDER_PRESETS[presetId]
-    if (locale === 'en') {
-      const hintEn = preset?.hintEn
-      if (lower.includes('unsafe login')) {
-        return 'Server rejected unsafe client login (Unsafe Login). Keep "Send RFC 2971 IMAP ID" enabled.'
-      }
-      if (
-        lower.includes('authenticationfailed') ||
-        lower.includes('invalid credentials') ||
-        lower.includes('auth') ||
-        lower.includes('login failed') ||
-        lower.includes('application-specific password') ||
-        lower.includes('password')
-      ) {
-        return hintEn
-          ? `Authentication failed (use an App Password instead of your web password): ${hintEn} (${rawError})`
-          : `Authentication failed. Check username and App Password (${rawError}).`
-      }
-      if (lower.includes('enotfound') || lower.includes('eai_again')) {
-        return `Could not resolve IMAP hostname (${rawError}).`
-      }
-      if (lower.includes('timed out') || lower.includes('etimedout') || lower.includes('econnrefused')) {
-        return `Connection timed out or refused. Verify host, port (993 TLS / 143 STARTTLS), and firewall (${rawError}).`
-      }
-      if (lower.includes('cert') || lower.includes('tls') || lower.includes('ssl')) {
-        return `TLS handshake failed. For self-signed mail servers, enable self-signed certs in Advanced Settings (${rawError}).`
-      }
-      return rawError || 'IMAP connection failed.'
-    }
-
-    const presetHint = preset?.hintZh
     if (lower.includes('unsafe login')) {
-      return '服务器拒绝不安全客户端标识（Unsafe Login），请确认已启用 IMAP 并保留「发送 RFC 2971 IMAP ID」开启。'
+      return tr(locale, 'errUnsafeLogin')
     }
     if (
       lower.includes('authenticationfailed') ||
@@ -978,20 +948,21 @@ export function createMailTriggerController(
       lower.includes('application-specific password') ||
       lower.includes('password')
     ) {
-      return presetHint
-        ? `登录认证失败（请使用客户端授权码/应用专用密码而非网页密码）：${presetHint}（原始错误：${rawError}）`
-        : `账号或授权码认证失败，请确认使用 IMAP 授权码/应用专用密码（原始错误：${rawError}）。`
+      const hint = getProviderHint(presetId, locale)
+      return hint
+        ? tr(locale, 'errAuthWithHint', { hint, raw: rawError })
+        : tr(locale, 'errAuthGeneric', { raw: rawError })
     }
     if (lower.includes('enotfound') || lower.includes('eai_again')) {
-      return `无法解析 IMAP 服务器地址，请检查域名拼写与网络连通性（${rawError}）。`
+      return tr(locale, 'errHostNotFound', { raw: rawError })
     }
     if (lower.includes('timed out') || lower.includes('etimedout') || lower.includes('econnrefused')) {
-      return `连接 IMAP 服务器超时或被拒绝，请检查服务器地址、端口（993 SSL / 143 STARTTLS）及防火墙设置（${rawError}）。`
+      return tr(locale, 'errConnTimeout', { raw: rawError })
     }
     if (lower.includes('cert') || lower.includes('tls') || lower.includes('ssl')) {
-      return `TLS 安全握手失败，若是内网自建邮局可在高级设置勾选「允许自签名证书」（${rawError}）。`
+      return tr(locale, 'errTlsFailed', { raw: rawError })
     }
-    return rawError || 'IMAP 连接失败，请检查服务器设置与网络状态。'
+    return rawError || tr(locale, 'errGenericConnect')
   }
 
   async function persistMailboxWithCursorReset(
@@ -1049,7 +1020,7 @@ export function createMailTriggerController(
     })
 
     orca.panels.handle('mailbox.test', async (input) => {
-      const locale = input.locale === 'en' ? 'en' : 'zh'
+      const locale = resolveLocale(input.locale, 'zh-CN')
       const candidate = normalizeMailboxConfig(input.mailbox)
       const validation = validateMailbox(candidate)
       if (!validation.ok) {
@@ -1079,10 +1050,7 @@ export function createMailTriggerController(
           exists: 0,
           idleSupported: false,
           latencyMs: 0,
-          error:
-            locale === 'en'
-              ? 'Enter an App Password or save credentials before testing'
-              : '请输入邮箱密码 / 授权码，或先保存后再测试'
+          error: tr(locale, 'errPasswordMissingTest')
         } satisfies ImapTestResult
       }
 
@@ -1090,7 +1058,7 @@ export function createMailTriggerController(
     })
 
     orca.panels.handle('mailbox.connectAndSave', async (input) => {
-      const locale = input.locale === 'en' ? 'en' : 'zh'
+      const locale = resolveLocale(input.locale, 'zh-CN')
       let candidate = normalizeMailboxConfig(input.mailbox)
       if (!candidate.host && candidate.username.includes('@')) {
         const discovered = await discoverMailboxByEmail(candidate.username)
@@ -1147,10 +1115,7 @@ export function createMailTriggerController(
           ok: false,
           test: failTest,
           snapshot: buildSnapshot(),
-          friendlyError:
-            locale === 'en'
-              ? 'Please enter your App Password / auth code before connecting.'
-              : '请输入邮箱应用专用密码 / 授权码后再连接。'
+          friendlyError: tr(locale, 'errPasswordMissingConnect')
         } satisfies MailboxConnectAndSaveResult
       }
 
@@ -1251,7 +1216,7 @@ export function createMailTriggerController(
         htmlBody: '',
         attachments: []
       }
-      const locale = input.locale === 'en' ? 'en' : 'zh'
+      const locale = resolveLocale(input.locale, 'zh-CN')
       const match = matchEmailToRule(syntheticEmail, normalized, locale)
       const dedupKey = deriveDedupKey(syntheticEmail, normalized)
       const workspaceName = buildWorkspaceName(normalized, syntheticEmail, dedupKey)

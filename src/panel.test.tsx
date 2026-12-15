@@ -292,7 +292,7 @@ test('rules tab creates and saves a new routing rule with dry-run support', asyn
   }
 })
 
-test('language quick toggle switches panel copy cleanly between Chinese and English', async () => {
+test('language selector switches panel copy cleanly across multiple languages', async () => {
   const snap = makeSnapshot({
     phase: 'listening',
     hasPassword: true,
@@ -353,13 +353,33 @@ test('language quick toggle switches panel copy cleanly between Chinese and Engl
     await view.press({ text: /已跳过 \(1\)/ })
     assert.ok(view.find({ text: /Re: \[Prod\] Checkout 500 ISSUE-88/ }))
 
-    await view.press({ text: 'EN' })
+    await view.select({ label: '界面语言' }, 'en')
     assert.equal(view.persisted.plugin['mail-trigger.locale'], 'en')
     assert.ok(view.find({ text: /Listening \(IDLE\)/ }))
-    assert.ok(view.find({ text: '中文' }))
+    assert.ok(view.find({ text: /Tasks/ }))
 
-    await view.press({ text: '中文' })
-    assert.equal(view.persisted.plugin['mail-trigger.locale'], 'zh')
+    await view.select({ label: 'UI Language' }, 'ja')
+    assert.equal(view.persisted.plugin['mail-trigger.locale'], 'ja')
+    assert.ok(view.find({ text: /監視中 \(IDLE\)/ }))
+    assert.ok(view.find({ text: /累計タスク/ }))
+
+    await view.select({ label: '表示言語' }, 'ko')
+    assert.equal(view.persisted.plugin['mail-trigger.locale'], 'ko')
+    assert.ok(view.find({ text: /실시간 대기 중 \(IDLE\)/ }))
+    assert.ok(view.find({ text: /전체 작업/ }))
+
+    await view.select({ label: 'UI 언어' }, 'zh-TW')
+    assert.equal(view.persisted.plugin['mail-trigger.locale'], 'zh-TW')
+    assert.ok(view.find({ text: /即時監聽中 \(IDLE\)/ }))
+    assert.ok(view.find({ text: /累計觸發/ }))
+
+    await view.select({ label: '介面語言' }, 'de')
+    assert.equal(view.persisted.plugin['mail-trigger.locale'], 'de')
+    assert.ok(view.find({ text: /Aktiv \(IDLE\)/ }))
+    assert.ok(view.find({ text: /Aufgaben/ }))
+
+    await view.select({ label: 'Sprache' }, 'zh-CN')
+    assert.equal(view.persisted.plugin['mail-trigger.locale'], 'zh-CN')
     assert.ok(view.find({ text: /实时监听中 \(IDLE\)/ }))
     assert.deepEqual(view.errors, [])
     assert.deepEqual(view.warnings, [])

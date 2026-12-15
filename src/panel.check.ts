@@ -224,5 +224,68 @@ export default defineCheck({
       'project.list': { projects: SAMPLE_PROJECTS, truncated: false },
       'workspace.list': { workspaces: [], truncated: false }
     }
+  },
+  japaneseView: {
+    persisted: {
+      plugin: {
+        'mail-trigger.tab': 'tasks',
+        'mail-trigger.locale': 'ja'
+      }
+    },
+    secrets: {
+      'imap.password': 'check-only-placeholder'
+    },
+    storage: {
+      'mailbox.config': {
+        enabled: false,
+        preset: 'gmail',
+        host: 'imap.gmail.com',
+        port: 993,
+        tlsMode: 'tls',
+        username: 'ops@acme.dev',
+        folder: 'INBOX',
+        pollIntervalSec: 60,
+        maxConcurrent: 3,
+        sendImapId: false,
+        allowSelfSignedCert: false
+      },
+      'rules.list': [SAMPLE_RULE],
+      'tasks.list': []
+    },
+    results: {
+      'project.list': { projects: SAMPLE_PROJECTS, truncated: false },
+      'workspace.list': { workspaces: [], truncated: false }
+    }
+  },
+  koreanView: {
+    persisted: {
+      plugin: {
+        'mail-trigger.tab': 'rules',
+        'mail-trigger.locale': 'ko'
+      }
+    },
+    secrets: {
+      'imap.password': 'check-only-placeholder'
+    },
+    storage: {
+      'mailbox.config': {
+        enabled: false,
+        preset: 'custom',
+        host: 'imap.example.com',
+        port: 993,
+        tlsMode: 'tls',
+        username: 'ops@acme.dev',
+        folder: 'INBOX',
+        pollIntervalSec: 60,
+        maxConcurrent: 3,
+        sendImapId: true,
+        allowSelfSignedCert: false
+      },
+      'rules.list': [SAMPLE_RULE]
+    },
+    results: {
+      'project.list': { projects: SAMPLE_PROJECTS, truncated: false },
+      'workspace.list': { workspaces: [], truncated: false }
+    }
   }
 })
