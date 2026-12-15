@@ -79,10 +79,21 @@ type TabId = 'tasks' | 'rules' | 'mailbox'
 type FeedbackState = { tone: Tone; text: string } | null
 type TaskStatusFilter = 'all' | 'active' | 'done' | 'skipped' | 'failed'
 
-/** 持久化语言偏好与当前选中页签 */
+/** 持久化语言偏好、当前选中页签与最近状态快照（消除切回面板时的骨架屏闪烁） */
 const localePrefAtom = atom<LocalePref>('mail-trigger.locale', 'auto', { persist: 'plugin' })
 const activeTab = atom<TabId>('mail-trigger.tab', 'tasks', { persist: 'plugin' })
-const snapshotAtom = atom<PluginSnapshot | null>(null)
+const snapshotAtom = atom<PluginSnapshot | null>('mail-trigger.snapshot', null, {
+  persist: 'plugin',
+  version: 1,
+  migrate: (stored) => {
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return null
+    const obj = stored as Partial<PluginSnapshot>
+    if (!Array.isArray(obj.mailboxes) || !Array.isArray(obj.rules) || !Array.isArray(obj.tasks)) {
+      return null
+    }
+    return obj as PluginSnapshot
+  }
+})
 const loadingAtom = atom(true)
 const busyAtom = atom<string | null>(null)
 const feedbackAtom = atom<FeedbackState>(null)
@@ -768,7 +779,7 @@ function getTaskStatusMeta(status: DispatchedTask['status'], loc: UiLocale): { l
 /** 面板生命周期初始化 */
 export function setup(ctx: PanelContext): void {
   const gen = ++setupGeneration
-  set(loadingAtom, true)
+  set(loadingAtom, !read(snapshotAtom))
   set(feedbackAtom, null)
   set(editingMailboxIdAtom, null)
   set(editingRuleIdAtom, null)

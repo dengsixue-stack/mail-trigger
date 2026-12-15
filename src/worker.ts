@@ -1044,6 +1044,7 @@ export function createMailTriggerController(
   /** 单个邮箱的长连接 IDLE + 定时兜底主循环，带指数退避 */
   async function runMailboxMonitorLoop(rt: MailboxRuntime, signal: AbortSignal): Promise<void> {
     let errorAttempt = 0
+    let silentReconnect = false
 
     while (!signal.aborted && !stopped && rt.config.enabled && isMailboxConfigured(rt)) {
       const password = await readSecretPassword(rt.config.id)
@@ -1059,38 +1060,44 @@ export function createMailTriggerController(
       let enteredIdleSuccessfully = false
 
       try {
-        rt.phase = 'connecting'
-        broadcastState()
+        if (!silentReconnect) {
+          rt.phase = 'connecting'
+          broadcastState()
+        }
 
         await client.connect()
         await client.login(rt.config.username, password, rt.config.sendImapId)
         rt.idleSupported = client.supportsIdle
 
         await withMailboxLock(rt, async () => {
-          rt.phase = 'polling'
-          broadcastState()
+          if (!silentReconnect) {
+            rt.phase = 'polling'
+            broadcastState()
+          }
           await syncMailboxWithSession(rt, client)
         })
         errorAttempt = 0
+        silentReconnect = false
 
         if (client.supportsIdle) {
           enteredIdleSuccessfully = true
           while (!signal.aborted && !stopped && rt.config.enabled) {
-            rt.phase = 'listening'
-            broadcastState()
+            if (rt.phase !== 'listening') {
+              rt.phase = 'listening'
+              broadcastState()
+            }
             const idleOutcome = await client.idle(signal, idleRefreshMs)
             if (signal.aborted || stopped || !rt.config.enabled || idleOutcome === 'aborted') {
               break
             }
+            // IDLE 保活换流与唤醒检查保持 listening 态静默执行，避免状态徽章、状态栏与进度条频繁闪跳
             await withMailboxLock(rt, async () => {
-              rt.phase = 'polling'
-              broadcastState()
               await syncMailboxWithSession(rt, client)
             })
             if (idleOutcome === 'timeout') {
               await refreshHostContext()
-              broadcastState()
             }
+            broadcastState()
           }
         } else {
           rt.phase = 'polling'
@@ -1111,16 +1118,16 @@ export function createMailTriggerController(
             lowerMsg.includes('epipe') ||
             lowerMsg.includes('bye'))
         if (isIdleDisconnect && errorAttempt === 0) {
-          // 服务端或 NAT 空闲超时断开长连接：静默快速重连，避免面板误报红色同步异常
+          // 服务端或 NAT 空闲超时断开长连接：保持 listening 静默快速重连，避免界面闪烁
           errorAttempt = 1
+          silentReconnect = true
           rt.lastError = null
-          rt.phase = 'connecting'
-          broadcastState()
           await client.close().catch(() => client.destroy())
           rt.activeIdleClient = null
           await sleepFn(1_000, signal)
           continue
         }
+        silentReconnect = false
         rt.lastError = message
         const delayMs = backoffMs[Math.min(errorAttempt, backoffMs.length - 1)] ?? 30_000
         errorAttempt += 1

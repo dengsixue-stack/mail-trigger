@@ -582,3 +582,69 @@ test('mailbox editor detects system proxy and saves proxyUrl', async () => {
     await view.unmount()
   }
 })
+
+test('panel persists snapshot across remounts and handles delayed state.get cleanly', async () => {
+  const cachedSnap = makeSnapshot({
+    phase: 'listening',
+    idleSupported: true,
+    mailboxes: [
+      makeMailboxSnapshot(
+        {
+          id: 'mb-cached',
+          label: 'Cached Mail',
+          enabled: true,
+          preset: 'qiyealiyun',
+          host: 'imap.qiye.aliyun.com',
+          username: 'cached@company.com'
+        },
+        { phase: 'listening', hasPassword: true, idleSupported: true }
+      )
+    ]
+  })
+  const freshSnap = makeSnapshot({
+    ...cachedSnap,
+    lastCheckAt: '2026-12-15T10:30:00.000Z'
+  })
+
+  const firstHost = mockHost({
+    requests: {
+      'state.get': () => cachedSnap
+    }
+  })
+  const firstView = await mount(panel, {
+    host: firstHost,
+    locale: 'zh-CN',
+    persisted: { plugin: { 'mail-trigger.tab': 'tasks' } }
+  })
+  let savedPersistedPlugin: Record<string, unknown>
+  try {
+    savedPersistedPlugin = firstView.persisted.plugin
+    assert.ok(savedPersistedPlugin['mail-trigger.snapshot'])
+    assert.deepEqual(firstView.errors, [])
+  } finally {
+    await firstView.unmount()
+  }
+
+  // 模拟切换侧栏页签后重新挂载：先从 plugin persisted 恢复缓存快照，再异步完成 state.get 刷新
+  const secondHost = mockHost({
+    requests: {
+      'state.get': () =>
+        new Promise<PluginSnapshot>((resolve) => {
+          setTimeout(() => resolve(freshSnap), 15)
+        })
+    }
+  })
+  const secondView = await mount(panel, {
+    host: secondHost,
+    locale: 'zh-CN',
+    persisted: { plugin: savedPersistedPlugin }
+  })
+  try {
+    assert.equal(secondView.find({ label: /正在同步邮箱状态/ }), null)
+    assert.ok(secondView.find({ text: /实时监听中 \(IDLE\)/ }))
+    assert.deepEqual(secondView.errors, [])
+    assert.deepEqual(secondView.warnings, [])
+  } finally {
+    await secondView.unmount()
+  }
+})

@@ -716,6 +716,7 @@ test('worker silently reconnects when an active IDLE connection is closed by pee
   })
 
   const observedErrors: Array<string | null> = []
+  const observedPhases: string[] = []
   const fakeStorage = new Map<string, unknown>([
     [
       'mailboxes.list',
@@ -765,8 +766,9 @@ test('worker silently reconnects when an active IDLE connection is closed by pee
     },
     panels: {
       handle() {},
-      post(_event: string, payload: { lastError?: string | null }) {
+      post(_event: string, payload: { phase?: string; lastError?: string | null }) {
         observedErrors.push(payload.lastError ?? null)
+        if (payload.phase) observedPhases.push(payload.phase)
       }
     },
     commands: {
@@ -789,9 +791,136 @@ test('worker silently reconnects when an active IDLE connection is closed by pee
       true,
       `Expected no lastError flash on single IDLE drop, got: ${JSON.stringify(observedErrors)}`
     )
+    const firstListeningIdx = observedPhases.indexOf('listening')
+    assert.ok(firstListeningIdx >= 0)
+    assert.deepEqual(
+      observedPhases.slice(firstListeningIdx),
+      ['listening'],
+      `Expected no polling/connecting flash during silent IDLE reconnect, got: ${JSON.stringify(observedPhases)}`
+    )
     const snap = await ctrl.getSnapshot()
     assert.equal(snap.phase, 'listening')
     assert.equal(snap.lastError, null)
+  } finally {
+    await ctrl.stop()
+  }
+})
+
+test('worker keeps phase listening during IDLE keepalive timeout refresh without flickering to polling', async () => {
+  let idleCalls = 0
+  let secondIdleEntered = false
+  let releaseSecondIdle: (() => void) | null = null
+
+  const stubClient = (): workerModule.ImapSessionLike => ({
+    supportsIdle: true,
+    async connect() {},
+    async login() {},
+    async examine(folder) {
+      return { folder, exists: 0, uidValidity: 1, uidNext: 1 }
+    },
+    async searchUidsAfter() {
+      return []
+    },
+    async fetchHeaders() {
+      return []
+    },
+    async fetchFullMessage() {
+      return null
+    },
+    async idle(signal) {
+      idleCalls += 1
+      if (idleCalls === 1) {
+        return 'timeout'
+      }
+      secondIdleEntered = true
+      await new Promise<void>((resolve) => {
+        releaseSecondIdle = resolve
+        signal.addEventListener('abort', () => resolve(), { once: true })
+      })
+      return 'aborted'
+    },
+    async close() {},
+    destroy() {
+      releaseSecondIdle?.()
+    }
+  })
+
+  const observedPhases: string[] = []
+  const fakeStorage = new Map<string, unknown>([
+    [
+      'mailboxes.list',
+      [
+        {
+          id: 'mb-keepalive',
+          label: 'Keepalive',
+          enabled: true,
+          preset: 'gmail',
+          host: 'imap.gmail.com',
+          port: 993,
+          tlsMode: 'tls',
+          username: 'user@gmail.com',
+          folder: 'INBOX',
+          pollIntervalSec: 60,
+          maxConcurrent: 3,
+          sendImapId: false,
+          allowSelfSignedCert: false
+        }
+      ]
+    ]
+  ])
+
+  const fakeOrca = {
+    storage: {
+      async get(key: string) {
+        return fakeStorage.get(key) ?? null
+      },
+      async set(key: string, val: unknown) {
+        fakeStorage.set(key, val)
+      }
+    },
+    secrets: {
+      async get(key: string) {
+        return key === 'imap.password.mb-keepalive' ? 'pwd' : null
+      },
+      async set() {},
+      async delete() {}
+    },
+    host: {
+      async call(method: string) {
+        if (method === 'project.list') return { projects: [], truncated: false }
+        if (method === 'workspace.list') return { workspaces: [], truncated: false }
+        if (method === 'secrets.protection') return { status: 'os-keyring' }
+        return {}
+      }
+    },
+    panels: {
+      handle() {},
+      post(_event: string, payload: { phase?: string }) {
+        if (payload.phase) observedPhases.push(payload.phase)
+      }
+    },
+    commands: {
+      register() {}
+    }
+  } as unknown as Parameters<typeof workerModule.createMailTriggerController>[0]
+
+  const ctrl = workerModule.createMailTriggerController(fakeOrca, {
+    createImapClient: stubClient,
+    sleep: async () => {}
+  })
+  try {
+    await ctrl.start()
+    for (let i = 0; i < 30 && !secondIdleEntered; i++) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.equal(secondIdleEntered, true)
+    const firstListeningIdx = observedPhases.indexOf('listening')
+    assert.ok(firstListeningIdx >= 0)
+    assert.equal(
+      observedPhases.slice(firstListeningIdx).every((p) => p === 'listening'),
+      true,
+      `Expected phase to remain listening after IDLE timeout refresh, got: ${JSON.stringify(observedPhases)}`
+    )
   } finally {
     await ctrl.stop()
   }

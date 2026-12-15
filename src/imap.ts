@@ -266,7 +266,7 @@ export class ImapClient {
       // 网易 163/126/QQ 等要求登录后提交客户端 ID 才允许 EXAMINE/SELECT；不支持的服务器返回 NO/BAD 时忽略即可
       try {
         await this.runCommand(
-          'ID ("name" "orca-mail-trigger" "version" "0.3.2" "vendor" "Orca")'
+          'ID ("name" "orca-mail-trigger" "version" "0.3.3" "vendor" "Orca")'
         )
       } catch {
         // 某些服务器不支持 RFC 2971 ID，不影响后续读取
